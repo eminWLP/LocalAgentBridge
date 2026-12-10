@@ -1,0 +1,66 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "localagentbridge"
+version = "0.1.0"
+description = "A Windows-first, local-first bridge between coding agents and local AI tools."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = { text = "License not yet selected; see docs/DEVELOPMENT.md" }
+authors = [{ name = "LocalAgentBridge contributors" }]
+keywords = ["local-ai", "mcp", "ollama", "developer-tools"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9",
+  "pytest-cov>=6,<7",
+  "ruff>=0.9,<1",
+  "mypy>=1.14,<2",
+  "build>=1.2,<2",
+]
+
+[project.scripts]
+lab = "localagentbridge.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+strict = true
+warn_unused_configs = true
+
+[tool.coverage.run]
+branch = true
+source = ["localagentbridge"]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 80
