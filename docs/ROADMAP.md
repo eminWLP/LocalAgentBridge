@@ -1,89 +1,113 @@
-# Roadmap
+# Roadmap: LocalAgentBridge
 
-The roadmap is intentionally small. Each stage must pass its exit criteria before the next stage starts.
+**Version:** 0.3.0-draft · **Date:** 2026-12-10
 
-## Sprint 0 — Repository foundation
+This is the only authoritative sprint sequence. Sequences in archived documents have no authority.
 
-**Build:** Python package skeleton, docs, configuration shape, test/lint/type-check setup, minimal CI, contribution and AI-agent rules.
+Each sprint must pass its exit criteria before the next one starts. A feature counts as done only when its status label in `README.md` is Tested or Verified.
 
-**Do not build:** model inference, MCP server, web search, desktop GUI, plugin runner, Qdrant.
+## Sprint 0: Repository foundation
 
-Exit criteria:
-- Clean Windows environment can create the venv and install development dependencies.
-- Package imports and CLI entry point returns help/version.
-- Ruff, mypy (or chosen type checker), and pytest run.
-- CI runs deterministic tests without network/model downloads.
-- No hard-coded user-specific paths or secrets.
-- PRD/architecture/security/ADRs consistent.
+**Build:** the Python package skeleton (ARCHITECTURE §3), `pyproject.toml`, the configuration shape, test, lint and type-check setup, a minimal CI workflow, `.gitignore`, `.editorconfig`, `THIRD_PARTY_NOTICES.md`, contribution and agent rules, and the ADR index with every Proposed ADR listed. `LICENSE` is added only after owner decision D1.
 
-## Sprint 1 — Provider foundation
+**Do not build:** model inference, MCP server, web search, desktop UI, plugin runner, test runner, shell tool, Qdrant, approval or apply code.
 
-- Implement provider protocol.
-- Implement Ollama health, model list, and text generation.
-- Implement optional llama.cpp server adapter.
-- Add timeout, cancellation, structured errors, model capability profiles.
-- Add mocked tests and opt-in local integration tests.
+**Exit criteria**
 
-Exit: both providers can be configured and diagnosed; Ollama is default; missing llama-server is a clean degraded state.
+- A clean Windows 11 environment creates the venv and installs the development dependencies.
+- `lab --help` and `lab --version` work without Ollama or any model.
+- Ruff (lint and format), the chosen type checker and pytest run and pass on the initial code.
+- CI runs deterministic tests without network access, model downloads, GPU, Ollama, SearXNG, Docker or Qdrant.
+- No hard-coded user-specific paths or secrets. `.gitignore` excludes virtual environments, local configuration, logs, databases, model weights, staging, build artifacts and secrets.
+- `docs/` contains every document that AGENTS.md references. No broken links and no references to ADR numbers that do not exist.
+- The documentation consistency check passes (TESTING §6).
 
-## Sprint 2 — Core tools and task routing
+## Sprint 1: Provider foundation
 
-- Implement task entity/status and repository.
-- Implement deterministic router.
-- Implement tool registry and permission policy.
-- Implement read-only workspace registration, listing, bounded reads, and log analysis.
+- Provider protocol (ARCHITECTURE §4).
+- Ollama adapter: health, model list, text generation, timeouts, cancellation, structured errors and the runtime endpoint allowlist (ADR-010).
+- Optional llama.cpp server adapter with explicit endpoint configuration.
+- Capability profiles from tests, never from model names.
+- Mocked tests in CI, and opt-in local integration tests.
 
-Exit: routing decisions are explainable; traversal/secret tests pass.
+**Exit:** both providers can be configured and diagnosed; Ollama is the default; a missing `llama-server` is a clean degraded state; the allowlist test passes.
 
-## Sprint 3 — MCP STDIO server
+## Sprint 2: Read-only workspace core and routing
 
-- Implement small MCP tool surface.
-- Add host configuration instructions for Antigravity and Codex.
-- Test protocol startup, listing, calls, errors, and cancellation.
+- Workspace registration through the CLI only.
+- Path policy (ADR-007) with the full Windows test vector set.
+- Exclusions, size and recursion limits, bounded reads, workspace inventory and log analysis.
+- Task entity, status and repository.
+- Deterministic router with gates and reason codes (ADR-001).
+- Tool registry with the permission vocabulary (ARCHITECTURE §6.1).
+- Pin the MCP SDK major-version range.
+- Resource monitoring that reports `unknown` when data is missing (ARCHITECTURE §14).
 
-Exit: both hosts manually discover and call the server with a documented test task. Do not claim compatibility until verified against actual installed versions.
+**Exit:** routing decisions are explainable and deterministic. Traversal, link, hard-link, reserved-name and secret tests pass on Windows.
 
-## Sprint 4 — Search and skills
+## Sprint 3: MCP STDIO server
 
-- Implement SearXNG JSON search client (optional endpoint).
-- Implement safe fetch/extraction with SSRF protections.
-- Implement Agent Skills discovery and LAB sidecar parser.
-- Keep skill scripts inert.
+- The nine tools in PRD §8, with canonical names and schemas (ADR-002).
+- The egress policy applied to every host-facing response (ADR-005).
+- Host configuration instructions for Antigravity and Codex, verified against the installed host versions.
+- Tests for startup, listing, valid and invalid calls, oversized input, cancellation, errors and the absence of forbidden tools.
 
-Exit: web search is disabled cleanly when unconfigured; fetched content has source metadata; skills cannot grant permissions.
+**Exit:** both hosts discover and call the server with a documented test task. No compatibility claim is made until it is verified against the installed versions.
 
-## Sprint 5 — Patch proposal and approval
+## Sprint 4: Search, fetch and skills
 
-- Generate a patch in a staging area or isolated Git worktree.
-- Display unified diff.
-- Bind approval to hashes and explicit file list.
-- Apply only after local user approval.
+- SearXNG JSON client for the optional endpoint (ADR-010).
+- Safe fetch and extraction under the full SSRF control set (SECURITY §6), including redirect and DNS rebinding tests.
+- Agent Skills discovery and the LAB sidecar parser. Skill scripts stay inert.
 
-Exit: negative approval/security scenarios pass; no MCP/LLM path can approve.
+**Exit:** search is cleanly disabled when not configured; fetched content carries source metadata; skills cannot grant permissions; SSRF tests pass.
 
-## Sprint 6 — CLI and persistence hardening
+## Sprint 5: Patch proposal and approval
 
-- Complete CLI commands.
-- SQLite migrations, task history, FTS5.
-- Diagnostics, logs, backup/export.
+- Proposal generation in a staging area. Git is not required.
+- Risk classes R0 to R3 (SECURITY §4.1).
+- Unified diff display from LAB's own generator.
+- Approval record and procedure (ADR-004), including expiry, single use and interactive confirmation.
+- Apply procedure with preimage checks, atomic per-file writes and backups.
 
-Exit: MVP workflows can be operated from CLI.
+**Exit:** negative approval and security scenarios pass (expired, consumed, replayed, hash mismatch, preimage change, R2 and R3 files). No MCP or model path can approve.
 
-## Sprint 7 — Minimal desktop
+## Sprint 6: CLI and persistence hardening
 
-- PySide6 status page, task history, diff/approval view.
-- Reuse application services.
-- Keep settings small.
+- Complete CLI commands (PRD §10, criterion 11).
+- SQLite migrations, task history and FTS5.
+- Diagnostics, logs with redaction, retention, clear-history, and backup and export with exclusions applied.
 
-Exit: CLI and GUI behavior is consistent; packaging/licensing notices present.
+**Exit:** the MVP workflows can be operated from the CLI alone.
 
-## Post-MVP
+## Sprint 7: Minimal desktop
 
-- Optional Qdrant local semantic search with local embeddings.
-- MCP client and explicitly allowlisted external MCP servers.
-- Isolated third-party plugin runner only after a dedicated security ADR and Windows validation.
-- More providers, benchmark dashboard, browser automation, multi-device inference only when justified.
+- PySide6 status, task history, diff and approval views, using the same services as the CLI.
+- Packaging and licence notices, after ADR-008 is Accepted.
+
+**Exit:** CLI and desktop behaviour is consistent; licence notices are present and verified.
+
+## Sprint 8: Release preparation
+
+- Full regression tests on Windows 11 x64. Windows 10 ESU validation only if D2 keeps Windows 10 in scope.
+- Clean-install test from the documented steps.
+- Documentation audit, including ADR status and README labels.
+- Dependency licence and vulnerability review.
+- Packaging, release notes and the GitHub release.
+
+**Exit:** a reproducible installation and a verified release build.
+
+## Post-MVP (no commitments)
+
+- Qdrant local semantic retrieval with a local embedding model (an ADR is required first).
+- MCP client for explicitly allowlisted servers.
+- Test runner, under the conditions of ADR-003.
+- Plugin runner, after a dedicated security ADR and Windows validation.
+- Additional providers, a benchmark dashboard, browser automation, and multi-device inference, only when justified.
+- EminBrain integration under ADR-009.
 
 ## Release gates
 
-A release cannot claim a feature is supported unless it is implemented, tested, documented, and verified on Windows. Model performance tables must be measured on actual hardware and must state model quantization, context, provider, GPU offload, and temperature/settings.
+- A release may claim a feature only when it is implemented, tested, documented and verified on Windows 11 x64.
+- Performance tables are measured on the reference hardware. They state the model, quantization, context size, provider, GPU offload and sampling settings.
+- Release claims use the status labels defined in `README.md`.

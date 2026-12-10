@@ -1,61 +1,40 @@
-# LocalAgentBridge
+# LocalAgentBridge (LAB)
 
-LocalAgentBridge (LAB) is a Windows-first, local-first task and tool bridge. It is designed to connect coding agents such as Antigravity and Codex to local models and a small, permissioned set of tools.
+LocalAgentBridge is a local-first task and tool bridge for Windows. It lets coding agents such as Google Antigravity or OpenAI Codex delegate bounded, well-defined work to locally hosted language models through Ollama. It offers read-only project inspection, explainable routing, and an approval-based change flow.
 
-**Current status: Sprint 0 — repository foundation.** No model provider, MCP server, web search, workspace reader, patch writer, plugin runner, or desktop UI is implemented yet.
+**Status: documentation only.** This repository holds design documents and no implementation yet. Nothing in this README describes working functionality. The sprint plan is in `docs/ROADMAP.md`. The verified scope is in `docs/PRD.md`.
 
-## Principles
+## What LAB is
+- A bounded helper, not an autonomous agent platform.
+- An MCP STDIO server for host agents, a command-line interface (CLI), and later a minimal desktop front end.
+- Local-first. No paid LLM API is required. Model weights and binaries are never downloaded automatically.
 
-- No paid LLM API is required by the product design.
-- Ollama is the planned default local provider; llama.cpp server is optional.
-- Workspace access starts read-only.
-- File changes require explicit approval inside LAB.
-- No generic shell access, automatic model downloads, telemetry, or third-party plugin execution by default.
-- Security decisions are enforced by application code, never by model output.
+## What LAB is not
+- It does not control what a host agent does. Hosts decide whether to call LAB, and they keep their own permissions (`docs/SECURITY.md` §1).
+- It has no generic shell, no test runner, and no approval tool exposed to hosts.
+- It does not change or bypass host quotas.
 
-## Requirements
+## Platform
+- Windows 11 x64 is the primary target. Windows 10 x64 is supported only while the device is covered by Microsoft's consumer Extended Security Updates (`docs/PRD.md` §4).
+- Python 3.12.
 
-- Windows 10/11 x64
-- Python 3.12 x64
+## Documents
 
-## Development setup
+| Document | Purpose |
+|---|---|
+| `AGENTS.md` | Rules for AI coding agents. Read first. |
+| `docs/PRD.md` | Product scope, requirements and acceptance criteria |
+| `docs/ARCHITECTURE.md` | Components, boundaries, trust model, package layout |
+| `docs/SECURITY.md` | Mandatory security controls and residual risks |
+| `docs/ROADMAP.md` | Sprint sequence and exit criteria |
+| `docs/TESTING.md` | Test strategy and required security tests |
+| `docs/DEVELOPMENT.md` | Environment, dependencies, release procedure |
+| `docs/SPRINT0_PROMPT.md` | Master prompt for the Sprint 0 implementation agent |
+| `docs/ADR/` | Architecture decisions and their status |
+| `docs/CHANGELOG.md` | Revision history |
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-```
+## Licence
+Not yet decided. The MIT licence is proposed. The `LICENSE` file in this revision is a candidate pending owner approval. Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
 
-## Initial checks
-
-```powershell
-lab --help
-lab --version
-ruff check .
-ruff format --check .
-mypy src
-pytest --cov=localagentbridge --cov-report=term-missing
-```
-
-The initial CLI intentionally has only help and version. Sprint 0 must not download models or require Ollama.
-
-## Documentation
-
-Start with `AGENTS.md`, then read only the documents relevant to your task:
-
-- `docs/PRD.md` — product scope and acceptance
-- `docs/ARCHITECTURE.md` — component boundaries
-- `docs/SECURITY.md` — mandatory security model
-- `docs/ROADMAP.md` — sprint boundaries and exit criteria
-- `docs/AI_WORKFLOW.md` — free-plan AI development workflow
-- `docs/DEVELOPMENT.md` and `docs/TESTING.md` — contributor practices
-- `docs/ADR/` — accepted architectural decisions
-
-## Relationship to EminBrain
-
-LocalAgentBridge is intended to become the local execution and agent-interop subsystem used by the broader EminBrain second-brain product. It remains a separately testable package and process. EminBrain should integrate through documented local interfaces (initially MCP STDIO and, where justified later, a narrow local API); it must not bypass LAB's permission policy or write-approval boundary. This integration is a future product integration, not implemented in Sprint 0.
-
-## License
-
-A project license has deliberately not been selected yet. Do not redistribute this repository as an open-source-licensed project until the owner chooses a license and third-party notices are reviewed.
+## Status labels
+Each capability is labelled **Planned**, **Implemented**, **Tested** or **Verified**. Release notes list only Tested or Verified capabilities, and only after the checks have run. The current status of every capability is **Planned**.
