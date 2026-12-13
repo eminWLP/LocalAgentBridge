@@ -6,13 +6,28 @@ import json
 import sqlite3
 from pathlib import Path
 
-from localagentbridge.domain.entities import GateResult, RoutingDecision, TaskRecord
+from localagentbridge.domain.entities import (
+    GateResult,
+    RoutingDecision,
+    TaskRecord,
+    WorkspaceRecord,
+)
 from localagentbridge.domain.enums import RiskLevel, TaskCategory, TaskStatus
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS workspaces (
+    workspace_id TEXT PRIMARY KEY,
+    root_path TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'workspace',
+    read_only INTEGER NOT NULL DEFAULT 1,
+    egress_mode TEXT NOT NULL DEFAULT 'metadata',
+    allow_hardlinks INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -55,6 +70,57 @@ class SqliteTaskRepository:
         with self._conn:
             self._conn.executescript(_SCHEMA_SQL)
             self._conn.execute("INSERT OR IGNORE INTO schema_migrations(version) VALUES (1)")
+            self._conn.execute("INSERT OR IGNORE INTO schema_migrations(version) VALUES (2)")
+
+    def save_workspace(self, workspace: WorkspaceRecord, *, kind: str = "workspace") -> None:
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO workspaces(
+                    workspace_id, root_path, kind, read_only, egress_mode, allow_hardlinks
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(workspace_id) DO UPDATE SET
+                    root_path = excluded.root_path,
+                    kind = excluded.kind,
+                    read_only = excluded.read_only,
+                    egress_mode = excluded.egress_mode,
+                    allow_hardlinks = excluded.allow_hardlinks
+                """,
+                (
+                    workspace.workspace_id,
+                    workspace.root_path,
+                    kind,
+                    1 if workspace.read_only else 0,
+                    workspace.egress_mode,
+                    1 if workspace.allow_hardlinks else 0,
+                ),
+            )
+
+    def get_workspace(
+        self, workspace_id: str, *, kind: str | None = None
+    ) -> WorkspaceRecord | None:
+        if kind is not None:
+            row = self._conn.execute(
+                "SELECT * FROM workspaces WHERE workspace_id = ? AND kind = ?",
+                (workspace_id, kind),
+            ).fetchone()
+        else:
+            row = self._conn.execute(
+                "SELECT * FROM workspaces WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchone()
+        return _row_to_workspace(row) if row is not None else None
+
+    def list_workspaces(self, *, kind: str | None = None) -> list[WorkspaceRecord]:
+        if kind is not None:
+            rows = self._conn.execute(
+                "SELECT * FROM workspaces WHERE kind = ? ORDER BY workspace_id",
+                (kind,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute("SELECT * FROM workspaces ORDER BY workspace_id").fetchall()
+        return [_row_to_workspace(r) for r in rows]
 
     def save(self, task: TaskRecord) -> None:
         decision_payload = {
@@ -127,6 +193,16 @@ class SqliteTaskRepository:
 
     def close(self) -> None:
         self._conn.close()
+
+
+def _row_to_workspace(row: sqlite3.Row) -> WorkspaceRecord:
+    return WorkspaceRecord(
+        workspace_id=str(row["workspace_id"]),
+        root_path=str(row["root_path"]),
+        read_only=bool(row["read_only"]),
+        egress_mode=str(row["egress_mode"]),
+        allow_hardlinks=bool(row["allow_hardlinks"]),
+    )
 
 
 def _row_to_task(row: sqlite3.Row) -> TaskRecord:
