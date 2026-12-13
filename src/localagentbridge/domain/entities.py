@@ -49,7 +49,7 @@ class ChatOptions:
     model: str
     temperature: float = 0.0
     max_tokens: int | None = None
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 120.0
 
 
 @dataclass(frozen=True, slots=True)
