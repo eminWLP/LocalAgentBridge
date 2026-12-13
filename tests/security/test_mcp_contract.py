@@ -158,3 +158,7 @@ def test_mcp_all_canonical_handlers_enforce_metadata_egress(tmp_path: Path) -> N
 
     search = dispatcher.call_tool("lab_search_web", {"query": "localagentbridge"})
     assert search["egress_mode"] == "metadata"
+
+    tools_by_name = {t["name"]: t for t in dispatcher.list_tools()}
+    inspect_schema = tools_by_name["lab_inspect_workspace"]["inputSchema"]
+    assert inspect_schema["properties"]["max_files"]["type"] == "integer"

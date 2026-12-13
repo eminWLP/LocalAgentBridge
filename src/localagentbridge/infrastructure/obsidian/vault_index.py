@@ -93,9 +93,10 @@ class ObsidianVaultIndex:
         *,
         limit: int = 20,
     ) -> list[VaultNoteMetadata]:
-        clean = query.strip()
-        if not clean:
+        tokens = [tok.replace('"', '""') for tok in query.split() if tok.strip()]
+        if not tokens:
             return []
+        formatted = " ".join(f'"{tok}"' for tok in tokens)
         rows = self._conn.execute(
             """
             SELECT n.*
@@ -104,7 +105,7 @@ class ObsidianVaultIndex:
             WHERE n.vault_id = ? AND obsidian_notes_fts MATCH ?
             LIMIT ?
             """,
-            (vault_id, clean, limit),
+            (vault_id, formatted, limit),
         ).fetchall()
         return [
             VaultNoteMetadata(

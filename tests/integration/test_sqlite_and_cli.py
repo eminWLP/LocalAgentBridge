@@ -58,6 +58,11 @@ def test_sqlite_migrations_fts5_and_clear_history(tmp_path: Path) -> None:
     assert len(fts_hits) == 1
     assert fts_hits[0].task_id == "task-001"
 
+    # Punctuated FTS5 queries must never raise sqlite3.OperationalError
+    assert repo.search_fts("app.py") == []
+    assert repo.search_fts("local-first") == []
+    assert repo.search_fts('"quote"') == []
+
     assert repo.clear_history() == 1
     assert repo.get("task-001") is None
     repo.close()

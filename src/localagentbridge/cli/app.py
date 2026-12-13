@@ -139,7 +139,7 @@ def main(
     try:
         cfg = load_config(args.config)
     except LABError as exc:
-        print(json.dumps({"error": exc.code.value, "message": exc.message}))
+        print(json.dumps({"error": exc.code.value, "message": exc.message}, ensure_ascii=False))
         return 1
 
     if args.command == "doctor":
@@ -197,7 +197,7 @@ def _handle_doctor(cfg: AppConfig) -> int:
         "ram_free_mb": resources.ram_free_mb,
         "vram_free_mb": resources.vram_free_mb,
     }
-    print(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -335,7 +335,7 @@ def _handle_workspace(args: argparse.Namespace, cfg: AppConfig) -> int:
             )
             return 0
     except LABError as exc:
-        print(json.dumps({"error": exc.code.value, "message": exc.message}))
+        print(json.dumps({"error": exc.code.value, "message": exc.message}, ensure_ascii=False))
         return 1
     finally:
         repo.close()
@@ -415,7 +415,7 @@ def _handle_vault(args: argparse.Namespace) -> int:
             )
             return 0
     except LABError as exc:
-        print(json.dumps({"error": exc.code.value, "message": exc.message}))
+        print(json.dumps({"error": exc.code.value, "message": exc.message}, ensure_ascii=False))
         return 1
     finally:
         repo.close()
@@ -496,7 +496,7 @@ def _handle_approval(
             )
             return 0
     except LABError as exc:
-        print(json.dumps({"error": exc.code.value, "message": exc.message}))
+        print(json.dumps({"error": exc.code.value, "message": exc.message}, ensure_ascii=False))
         return 1
     finally:
         repo.close()

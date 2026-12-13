@@ -96,7 +96,7 @@ def load_config(config_path: Path | None = None) -> AppConfig:
     if not path.exists():
         return default_config()
 
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     allow_non_loopback = bool(raw.get("allow_non_loopback", False))
 
     ollama_url = _validate_endpoint(

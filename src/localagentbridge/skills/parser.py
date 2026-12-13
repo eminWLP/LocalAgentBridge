@@ -31,7 +31,7 @@ def parse_skill_frontmatter(skill_md_path: Path) -> tuple[str, str]:
             ErrorCode.LIMIT_EXCEEDED,
             f"SKILL.md exceeds {MAX_SKILL_FILE_BYTES} bytes.",
         )
-    text = raw.decode("utf-8")
+    text = raw.decode("utf-8-sig")
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         raise LABError(ErrorCode.INVALID_RESPONSE, "SKILL.md missing YAML frontmatter '---'.")
@@ -63,7 +63,7 @@ def parse_labbridge_sidecar(toml_path: Path) -> tuple[str, ...]:
     raw = toml_path.read_bytes()
     if len(raw) > MAX_SKILL_FILE_BYTES:
         raise LABError(ErrorCode.LIMIT_EXCEEDED, "labbridge.toml exceeds size limit.")
-    data = tomllib.loads(raw.decode("utf-8"))
+    data = tomllib.loads(raw.decode("utf-8-sig"))
     perms = data.get("requested_permissions", [])
     if not isinstance(perms, list):
         return ()

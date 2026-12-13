@@ -67,3 +67,19 @@ def test_obsidian_vault_search_and_opt_in_excerpt_redaction(tmp_path: Path) -> N
     assert excerpt.egress_mode == "excerpts"
     assert "myverysecretvalue123" not in excerpt.payload["excerpt"]
     assert "[REDACTED]" in excerpt.payload["excerpt"]
+
+
+def test_obsidian_vault_parses_utf8_bom_frontmatter(tmp_path: Path) -> None:
+    (tmp_path / "BomNote.md").write_text(
+        "\ufeff---\ntitle: Türkçe Not\ntags: [genel, mimari]\n---\nİçerik #bom\n",
+        encoding="utf-8",
+    )
+    svc = VaultService(LocalObsidianVaultReader())
+    svc.register_vault("v-bom", str(tmp_path), egress_mode="metadata")
+    inv = svc.inspect_vault("v-bom")
+    assert inv.note_count == 1
+    note = inv.notes[0]
+    assert note.title == "Türkçe Not"
+    assert "genel" in note.tags
+    assert "mimari" in note.tags
+    assert "bom" in note.tags

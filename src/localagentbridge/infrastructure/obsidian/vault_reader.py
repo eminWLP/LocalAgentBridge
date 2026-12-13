@@ -16,9 +16,10 @@ _TAG_RE = re.compile(r"(?<!\w)#([A-Za-z0-9_/-]+)")
 
 def parse_safe_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Parse simple YAML frontmatter without executing YAML constructors."""
-    lines = text.splitlines()
+    cleaned = text.lstrip("\ufeff")
+    lines = cleaned.splitlines()
     if not lines or lines[0].strip() != "---":
-        return {}, text
+        return {}, cleaned
 
     meta: dict[str, str] = {}
     end_idx = -1

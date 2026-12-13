@@ -33,9 +33,13 @@ class McpToolSchema:
     required_fields: tuple[str, ...]
     allowed_fields: frozenset[str]
     default_egress: str = "metadata"
+    field_types: dict[str, str] | None = None
 
     def to_mcp_dict(self) -> dict[str, Any]:
-        properties = {field: {"type": "string"} for field in sorted(self.allowed_fields)}
+        type_map = self.field_types or {}
+        properties = {
+            field: {"type": type_map.get(field, "string")} for field in sorted(self.allowed_fields)
+        }
         return {
             "name": self.name,
             "description": self.description,
@@ -90,6 +94,7 @@ MCP_TOOL_SCHEMAS: dict[str, McpToolSchema] = {
         required_fields=("workspace_id",),
         allowed_fields=frozenset({"workspace_id", "max_files"}),
         default_egress="metadata",
+        field_types={"max_files": "integer"},
     ),
     "lab_analyze_logs": McpToolSchema(
         name="lab_analyze_logs",

@@ -89,6 +89,12 @@ CREATE TABLE IF NOT EXISTS used_nonces (
 """
 
 
+def _format_fts5_query(raw: str) -> str:
+    """Safely quote whitespace-separated terms for SQLite FTS5 MATCH."""
+    tokens = [tok.replace('"', '""') for tok in raw.split() if tok.strip()]
+    return " ".join(f'"{tok}"' for tok in tokens)
+
+
 class SqliteTaskRepository:
     """SQLite-backed TaskRepository, Workspace store, and ApprovalRepository."""
 
@@ -219,8 +225,8 @@ class SqliteTaskRepository:
         return [_row_to_task(r) for r in rows]
 
     def search_fts(self, query: str, *, limit: int = 20) -> list[TaskRecord]:
-        clean = query.strip()
-        if not clean:
+        formatted = _format_fts5_query(query)
+        if not formatted:
             return []
         rows = self._conn.execute(
             """
@@ -231,7 +237,7 @@ class SqliteTaskRepository:
             ORDER BY t.rowid DESC
             LIMIT ?
             """,
-            (clean, limit),
+            (formatted, limit),
         ).fetchall()
         return [_row_to_task(r) for r in rows]
 
