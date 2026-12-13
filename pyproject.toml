@@ -36,6 +36,9 @@ dev = [
 [project.scripts]
 lab = "localagentbridge.cli.app:main"
 
+[project.gui-scripts]
+lab-desktop = "localagentbridge.bootstrap:main_desktop"
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 
@@ -60,6 +63,10 @@ python_version = "3.12"
 mypy_path = "src"
 strict = true
 warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = ["PySide6", "PySide6.*"]
+ignore_missing_imports = true
 
 [tool.coverage.run]
 branch = true

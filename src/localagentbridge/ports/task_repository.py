@@ -21,3 +21,7 @@ class TaskRepository(Protocol):
     def list_recent(self, limit: int = 20) -> list[TaskRecord]:
         """Return recent tasks ordered newest-first."""
         ...
+
+    def search_fts(self, query: str, *, limit: int = 20) -> list[TaskRecord]:
+        """Search tasks by prompt text."""
+        ...

@@ -16,6 +16,7 @@ from localagentbridge.bootstrap import (
     build_mcp_dispatcher,
     build_provider,
     default_log_file,
+    main_desktop,
     open_repository,
 )
 from localagentbridge.config.settings import AppConfig, load_config
@@ -124,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     export_cmd.add_argument("output_path", type=Path)
 
     sub.add_parser("mcp-serve", help="Run the canonical 9-tool MCP STDIO server (ADR-002).")
+    sub.add_parser("desktop", help="Launch the PySide6 desktop application.")
 
     return parser
 
@@ -169,6 +171,9 @@ def main(
             return 0
         finally:
             repo.close()
+
+    if args.command == "desktop":
+        return main_desktop(config_path=args.config, db_path=args.db_path)
 
     return 0
 

@@ -11,7 +11,9 @@ from localagentbridge.application.egress_service import EgressService
 from localagentbridge.application.task_service import TaskService
 from localagentbridge.application.vault_service import VaultService
 from localagentbridge.application.workspace_service import WorkspaceService
-from localagentbridge.config.settings import AppConfig
+from localagentbridge.config.settings import AppConfig, load_config
+from localagentbridge.desktop.app import launch_desktop
+from localagentbridge.desktop.presenter import DesktopPresenter
 from localagentbridge.infrastructure.filesystem.safe_paths import validate_propose_target_path
 from localagentbridge.infrastructure.filesystem.workspace_reader import LocalWorkspaceReader
 from localagentbridge.infrastructure.monitoring.resources import collect_resource_snapshot
@@ -145,3 +147,63 @@ def build_mcp_dispatcher(
         searxng_configured=search_client.is_configured,
         default_model=cfg.default_model or "qwen3:8b",
     )
+
+
+def build_desktop_presenter(
+    cfg: AppConfig,
+    repo: SqliteTaskRepository,
+    *,
+    provider: ModelProvider | None = None,
+    db_path: Path | None = None,
+) -> DesktopPresenter:
+    """Wire DesktopPresenter with live persistence, provider, resources, and vaults."""
+    ws_service = WorkspaceService(LocalWorkspaceReader())
+    for ws in repo.list_workspaces(kind="workspace"):
+        ws_service.register(
+            ws.workspace_id,
+            ws.root_path,
+            read_only=ws.read_only,
+            egress_mode=ws.egress_mode,
+            allow_hardlinks=ws.allow_hardlinks,
+        )
+
+    vault_records = repo.list_workspaces(kind="obsidian")
+    vault_service = VaultService(LocalObsidianVaultReader())
+    for vault in vault_records:
+        vault_service.register_vault(
+            vault.workspace_id,
+            vault.root_path,
+            egress_mode=vault.egress_mode,
+            allow_hardlinks=vault.allow_hardlinks,
+        )
+
+    active_provider = provider or build_provider(cfg)
+    approvals = build_approval_service(cfg, repo, db_path=db_path)
+    tasks = TaskService(repository=repo, provider=active_provider)
+
+    return DesktopPresenter(
+        task_service=tasks,
+        approval_service=approvals,
+        task_repository=repo,
+        workspace_service=ws_service,
+        vault_service=vault_service,
+        registered_vaults=vault_records,
+        provider=active_provider,
+        resource_collector=collect_resource_snapshot,
+        config=cfg,
+    )
+
+
+def main_desktop(
+    *,
+    config_path: Path | None = None,
+    db_path: Path | None = None,
+) -> int:
+    """GUI entry point (`lab-desktop` and `lab desktop`) wiring SQLite, provider, and Qt UI."""
+    cfg = load_config(config_path)
+    repo = open_repository(db_path)
+    try:
+        presenter = build_desktop_presenter(cfg, repo, db_path=db_path)
+        return launch_desktop(presenter)
+    finally:
+        repo.close()

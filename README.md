@@ -39,6 +39,14 @@ lab export .\lab-backup.json
 
 # Start the canonical 9-tool MCP STDIO server (see docs/HOST_SETUP.md)
 lab mcp-serve
+
+# Launch the PySide6 desktop application (requires `pip install ".[desktop]"`)
+lab desktop
+# or directly via GUI launcher:
+lab-desktop
+
+# Optional: package standalone Windows desktop app (--onedir, LGPLv3 compliant)
+.\scripts\build_windows_app.ps1 -CreateDesktopShortcut
 ```
 
 > **Privacy notice (`docs/SECURITY.md` §10):** Task history, logs, and staging artifacts are stored locally under `%LOCALAPPDATA%\LocalAgentBridge\` and may contain user-authored prompts or diffs. Use `lab prune` and `lab clear-history` to manage retention (defaults: 7 days for staging, 90 days for history).

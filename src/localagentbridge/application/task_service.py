@@ -36,6 +36,12 @@ class InMemoryTaskRepository:
     def list_recent(self, limit: int = 20) -> list[TaskRecord]:
         return list(reversed(list(self._tasks.values())))[:limit]
 
+    def search_fts(self, query: str, *, limit: int = 20) -> list[TaskRecord]:
+        needle = query.strip().lower()
+        if not needle:
+            return []
+        return [t for t in self.list_recent(limit=500) if needle in t.prompt.lower()][:limit]
+
 
 class TaskService:
     """Creates, routes, optionally executes locally, and persists task records."""
