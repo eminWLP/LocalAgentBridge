@@ -97,3 +97,43 @@ def test_mcp_stdout_contains_only_protocol_messages(tmp_path: Path) -> None:
         parsed = json.loads(line)
         assert parsed["jsonrpc"] == "2.0"
         assert "id" in parsed
+
+
+def test_mcp_all_canonical_handlers_enforce_metadata_egress(tmp_path: Path) -> None:
+    (tmp_path / "app.log").write_text("line1\nline2\n", encoding="utf-8")
+    dispatcher = _make_dispatcher(tmp_path, searxng=True)
+
+    status = dispatcher.call_tool("lab_system_status", {})
+    assert status["egress_mode"] == "metadata"
+
+    models = dispatcher.call_tool("lab_list_models", {})
+    assert models["egress_mode"] == "metadata"
+
+    delegated = dispatcher.call_tool(
+        "lab_delegate_task",
+        {"workspace_id": "ws1", "prompt": "Summarize app.log"},
+    )
+    task_id = delegated["payload"]["task_id"]
+    assert delegated["egress_mode"] == "metadata"
+
+    assert (
+        dispatcher.call_tool("lab_get_task_status", {"task_id": task_id})["egress_mode"]
+        == "metadata"
+    )
+    assert (
+        dispatcher.call_tool("lab_get_task_result", {"task_id": task_id})["egress_mode"]
+        == "metadata"
+    )
+    assert (
+        dispatcher.call_tool("lab_get_proposed_diff", {"task_id": task_id})["egress_mode"]
+        == "metadata"
+    )
+
+    logs = dispatcher.call_tool(
+        "lab_analyze_logs",
+        {"workspace_id": "ws1", "relative_path": "app.log"},
+    )
+    assert logs["payload"]["line_count"] == 2
+
+    search = dispatcher.call_tool("lab_search_web", {"query": "localagentbridge"})
+    assert search["egress_mode"] == "metadata"
