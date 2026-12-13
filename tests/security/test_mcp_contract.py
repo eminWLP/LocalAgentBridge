@@ -14,6 +14,26 @@ from localagentbridge.infrastructure.filesystem.workspace_reader import LocalWor
 from localagentbridge.mcp.handlers import McpToolDispatcher
 from localagentbridge.mcp.schemas import CANONICAL_MCP_TOOLS, validate_tool_arguments
 from localagentbridge.mcp.server import McpStdioServer
+from localagentbridge.ports.search import SearchResultDTO
+
+
+class _StubSearch:
+    def __init__(self, enabled: bool) -> None:
+        self._enabled = enabled
+
+    @property
+    def is_configured(self) -> bool:
+        return self._enabled
+
+    def search(self, query: str, *, max_results: int = 5) -> list[SearchResultDTO]:
+        return [
+            SearchResultDTO(
+                title=f"Result for {query}",
+                url="https://example.org",
+                snippet="ok",
+                engine="stub",
+            )
+        ][:max_results]
 
 
 def _make_dispatcher(tmp_path: Path, *, searxng: bool = True) -> McpToolDispatcher:
@@ -22,6 +42,7 @@ def _make_dispatcher(tmp_path: Path, *, searxng: bool = True) -> McpToolDispatch
     return McpToolDispatcher(
         workspace_service=ws_svc,
         task_service=TaskService(),
+        search_client=_StubSearch(searxng) if searxng else None,
         searxng_configured=searxng,
     )
 

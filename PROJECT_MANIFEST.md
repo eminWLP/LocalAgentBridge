@@ -5,14 +5,18 @@
 | Product scope | Baseline approved | `docs/PRD.md` |
 | Architecture | Baseline approved | `docs/ARCHITECTURE.md` |
 | Security | Mandatory baseline | `docs/SECURITY.md` |
-| Roadmap | Active: Sprint 0 | `docs/ROADMAP.md` |
+| Roadmap | Sprint 0–8 + Obsidian Vault (`ADR-011`) implemented & tested | `docs/ROADMAP.md` |
 | AI workflow | Active | `docs/AI_WORKFLOW.md` |
 | Agent rules | Active | `AGENTS.md` |
-| Testing | Initial strategy | `docs/TESTING.md` |
-| Development | Initial guide | `docs/DEVELOPMENT.md` |
-| ADR-001 | Accepted | `docs/ADR/ADR-001-modular-monolith.md` |
-| ADR-002 | Proposed | `docs/ADR/ADR-002-eminbrain-integration-boundary.md` |
+| Testing | Active strategy | `docs/TESTING.md` |
+| Development | Active guide | `docs/DEVELOPMENT.md` |
+| Host setup | Antigravity / Codex STDIO guide | `docs/HOST_SETUP.md` |
+| ADR-000 | Accepted | `docs/ADR/ADR-000-documentation-hierarchy.md` |
+| ADR-001 | Accepted | `docs/ADR/ADR-001-routing-taxonomy.md` |
+| ADR-002 | Accepted | `docs/ADR/ADR-002-mcp-contract.md` |
+| ADR-009 | Accepted | `docs/ADR/ADR-009-eminbrain-boundary.md` |
+| ADR-011 | Accepted | `docs/ADR/ADR-011-obsidian-vault-adapter.md` |
 
 ## Current implementation boundary
 
-Only package metadata, CLI help/version, immutable safe defaults, tests, and CI scaffolding exist. Provider calls, MCP, workspace access, web search, skills, plugins, patch staging/application, persistence, and UI are not implemented.
+Core modular monolith (`domain`, `ports`, `application`, `infrastructure`, `mcp`, `tools`, `skills`, `cli`, `desktop` presenter, and read-only Obsidian Vault adapter) is implemented and verified with automated tests (`ruff`, `mypy --strict`, `pytest`). Live external runtime integrations (Ollama daemon, `llama-server`, SearXNG, PySide6 GUI, and host MCP connection) require those external binaries/services on the target PC.

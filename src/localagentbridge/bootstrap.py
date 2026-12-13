@@ -1,0 +1,110 @@
+"""Composition root wiring infrastructure adapters into application services."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+from localagentbridge.application.approval_service import ApprovalService
+from localagentbridge.application.egress_service import EgressService
+from localagentbridge.application.task_service import TaskService
+from localagentbridge.application.vault_service import VaultService
+from localagentbridge.application.workspace_service import WorkspaceService
+from localagentbridge.config.settings import AppConfig
+from localagentbridge.infrastructure.filesystem.workspace_reader import LocalWorkspaceReader
+from localagentbridge.infrastructure.monitoring.resources import collect_resource_snapshot
+from localagentbridge.infrastructure.obsidian.vault_reader import LocalObsidianVaultReader
+from localagentbridge.infrastructure.persistence.sqlite import SqliteTaskRepository
+from localagentbridge.infrastructure.providers.llamacpp import LlamaCppProvider
+from localagentbridge.infrastructure.providers.ollama import OllamaProvider
+from localagentbridge.infrastructure.search.searxng import SearxngClient
+from localagentbridge.mcp.handlers import McpToolDispatcher
+from localagentbridge.ports.model_provider import ModelProvider
+
+
+def default_db_path() -> Path:
+    """Resolve non-roaming local database path (ARCHITECTURE §11)."""
+    env_override = os.environ.get("LAB_DB_PATH")
+    if env_override:
+        return Path(env_override)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+    return base / "LocalAgentBridge" / "lab.db"
+
+
+def open_repository(db_path: Path | None = None) -> SqliteTaskRepository:
+    """Open and migrate the SQLite repository."""
+    target = db_path or default_db_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return SqliteTaskRepository(target)
+
+
+def build_provider(cfg: AppConfig) -> ModelProvider:
+    """Instantiate the configured ModelProvider adapter."""
+    if cfg.provider == "llamacpp":
+        return LlamaCppProvider(
+            cfg.llamacpp_base_url,
+            allow_non_loopback=cfg.allow_non_loopback,
+        )
+    return OllamaProvider(
+        cfg.ollama_base_url,
+        allow_non_loopback=cfg.allow_non_loopback,
+    )
+
+
+def build_mcp_dispatcher(
+    cfg: AppConfig,
+    repo: SqliteTaskRepository,
+    *,
+    provider: ModelProvider | None = None,
+) -> McpToolDispatcher:
+    """Wire real persistence, provider, resources, search, approvals, and Obsidian vaults."""
+    ws_service = WorkspaceService(LocalWorkspaceReader())
+    for ws in repo.list_workspaces(kind="workspace"):
+        ws_service.register(
+            ws.workspace_id,
+            ws.root_path,
+            read_only=ws.read_only,
+            egress_mode=ws.egress_mode,
+            allow_hardlinks=ws.allow_hardlinks,
+        )
+
+    vault_service = VaultService(LocalObsidianVaultReader())
+    for vault in repo.list_workspaces(kind="obsidian"):
+        vault_service.register_vault(
+            vault.workspace_id,
+            vault.root_path,
+            egress_mode=vault.egress_mode,
+            allow_hardlinks=vault.allow_hardlinks,
+        )
+
+    active_provider = provider or build_provider(cfg)
+    search_client = (
+        SearxngClient(
+            cfg.searxng_base_url,
+            allow_non_loopback=True if cfg.searxng_base_url else False,
+        )
+        if cfg.web_search_enabled and cfg.searxng_base_url
+        else SearxngClient(None)
+    )
+    approvals = ApprovalService(
+        default_expiry_minutes=cfg.approval_expiry_minutes,
+        repository=repo,
+    )
+    tasks = TaskService(repository=repo, provider=active_provider)
+
+    return McpToolDispatcher(
+        workspace_service=ws_service,
+        task_service=tasks,
+        egress_service=EgressService(),
+        provider=active_provider,
+        resource_collector=collect_resource_snapshot,
+        search_client=search_client,
+        approval_service=approvals,
+        vault_service=vault_service,
+        searxng_configured=search_client.is_configured,
+        default_model=cfg.default_model or "qwen3:8b",
+    )

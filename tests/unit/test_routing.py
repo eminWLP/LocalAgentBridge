@@ -95,9 +95,9 @@ def test_tool_registry_blocks_mcp_approval_permission() -> None:
 
 
 def test_architecture_import_boundaries() -> None:
-    """Verify domain/ and application/ never import infrastructure/ (ARCHITECTURE §3)."""
+    """Verify domain/, application/, mcp/, and desktop/ never import infrastructure/."""
     src_root = Path(__file__).resolve().parents[2] / "src" / "localagentbridge"
-    for layer in ("domain", "application"):
+    for layer in ("domain", "application", "mcp", "desktop"):
         for py_file in (src_root / layer).rglob("*.py"):
             tree = ast.parse(py_file.read_text(encoding="utf-8"))
             for node in ast.walk(tree):

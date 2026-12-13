@@ -1,9 +1,10 @@
-"""SQLite + FTS5 TaskRepository implementation with migrations."""
+"""SQLite + FTS5 repository for tasks, workspaces/vaults, and approvals."""
 
 from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 from localagentbridge.domain.entities import (
@@ -12,7 +13,12 @@ from localagentbridge.domain.entities import (
     TaskRecord,
     WorkspaceRecord,
 )
-from localagentbridge.domain.enums import RiskLevel, TaskCategory, TaskStatus
+from localagentbridge.domain.enums import FileRiskClass, RiskLevel, TaskCategory, TaskStatus
+from localagentbridge.ports.approval_repository import (
+    ApprovalRecord,
+    ApprovalStatus,
+    ProposedFileChange,
+)
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -36,7 +42,9 @@ CREATE TABLE IF NOT EXISTS tasks (
     prompt TEXT NOT NULL,
     status TEXT NOT NULL,
     decision_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    result_text TEXT,
+    error_detail TEXT
 );
 
 CREATE VIRTUAL TABLE IF NOT EXISTS tasks_fts USING fts5(
@@ -54,11 +62,34 @@ CREATE TRIGGER IF NOT EXISTS tasks_ad AFTER DELETE ON tasks BEGIN
     INSERT INTO tasks_fts(tasks_fts, rowid, task_id, prompt)
     VALUES ('delete', old.rowid, old.task_id, old.prompt);
 END;
+
+CREATE TABLE IF NOT EXISTS approvals (
+    task_id TEXT PRIMARY KEY,
+    approval_id TEXT NOT NULL,
+    nonce TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    workspace_root_hash TEXT NOT NULL,
+    patch_sha256 TEXT NOT NULL,
+    unified_diff TEXT NOT NULL,
+    files_json TEXT NOT NULL,
+    confirmation_phrase TEXT NOT NULL,
+    operator_session_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    approved_at TEXT,
+    consumed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS used_nonces (
+    nonce TEXT PRIMARY KEY,
+    consumed_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
 class SqliteTaskRepository:
-    """SQLite-backed TaskRepository with FTS5 search and clear-history."""
+    """SQLite-backed TaskRepository, Workspace store, and ApprovalRepository."""
 
     def __init__(self, db_path: Path | str) -> None:
         self._db_path = str(db_path)
@@ -69,8 +100,18 @@ class SqliteTaskRepository:
     def _migrate(self) -> None:
         with self._conn:
             self._conn.executescript(_SCHEMA_SQL)
-            self._conn.execute("INSERT OR IGNORE INTO schema_migrations(version) VALUES (1)")
-            self._conn.execute("INSERT OR IGNORE INTO schema_migrations(version) VALUES (2)")
+            existing_cols = {
+                str(r["name"]) for r in self._conn.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "result_text" not in existing_cols:
+                self._conn.execute("ALTER TABLE tasks ADD COLUMN result_text TEXT")
+            if "error_detail" not in existing_cols:
+                self._conn.execute("ALTER TABLE tasks ADD COLUMN error_detail TEXT")
+            for version in (1, 2, 3):
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (?)",
+                    (version,),
+                )
 
     def save_workspace(self, workspace: WorkspaceRecord, *, kind: str = "workspace") -> None:
         with self._conn:
@@ -143,11 +184,16 @@ class SqliteTaskRepository:
         with self._conn:
             self._conn.execute(
                 """
-                INSERT INTO tasks(task_id, workspace_id, prompt, status, decision_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO tasks(
+                    task_id, workspace_id, prompt, status, decision_json,
+                    created_at, result_text, error_detail
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(task_id) DO UPDATE SET
                     status = excluded.status,
-                    decision_json = excluded.decision_json
+                    decision_json = excluded.decision_json,
+                    result_text = excluded.result_text,
+                    error_detail = excluded.error_detail
                 """,
                 (
                     task.task_id,
@@ -156,6 +202,8 @@ class SqliteTaskRepository:
                     task.status.value,
                     json.dumps(decision_payload),
                     task.created_at,
+                    task.result_text,
+                    task.error_detail,
                 ),
             )
 
@@ -190,6 +238,68 @@ class SqliteTaskRepository:
         with self._conn:
             cur = self._conn.execute("DELETE FROM tasks")
             return int(cur.rowcount)
+
+    def save_approval(self, record: ApprovalRecord) -> None:
+        files_payload = [
+            {
+                "relative_path": f.relative_path,
+                "risk_class": f.risk_class.value,
+                "preimage_sha256": f.preimage_sha256,
+                "proposed_content": f.proposed_content,
+            }
+            for f in record.files
+        ]
+        with self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO approvals(
+                    task_id, approval_id, nonce, workspace_id, workspace_root_hash,
+                    patch_sha256, unified_diff, files_json, confirmation_phrase,
+                    operator_session_id, status, created_at, expires_at,
+                    approved_at, consumed_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                    status = excluded.status,
+                    approved_at = excluded.approved_at,
+                    consumed_at = excluded.consumed_at
+                """,
+                (
+                    record.task_id,
+                    record.approval_id,
+                    record.nonce,
+                    record.workspace_id,
+                    record.workspace_root_hash,
+                    record.patch_sha256,
+                    record.unified_diff,
+                    json.dumps(files_payload),
+                    record.confirmation_phrase,
+                    record.operator_session_id,
+                    record.status.value,
+                    record.created_at.isoformat(),
+                    record.expires_at.isoformat(),
+                    record.approved_at.isoformat() if record.approved_at else None,
+                    record.consumed_at.isoformat() if record.consumed_at else None,
+                ),
+            )
+
+    def get_approval(self, task_id: str) -> ApprovalRecord | None:
+        row = self._conn.execute("SELECT * FROM approvals WHERE task_id = ?", (task_id,)).fetchone()
+        return _row_to_approval(row) if row is not None else None
+
+    def list_approvals(self, limit: int = 50) -> list[ApprovalRecord]:
+        rows = self._conn.execute(
+            "SELECT * FROM approvals ORDER BY rowid DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [_row_to_approval(r) for r in rows]
+
+    def is_nonce_used(self, nonce: str) -> bool:
+        row = self._conn.execute("SELECT 1 FROM used_nonces WHERE nonce = ?", (nonce,)).fetchone()
+        return row is not None
+
+    def mark_nonce_used(self, nonce: str) -> None:
+        with self._conn:
+            self._conn.execute("INSERT OR IGNORE INTO used_nonces(nonce) VALUES (?)", (nonce,))
 
     def close(self) -> None:
         self._conn.close()
@@ -232,4 +342,43 @@ def _row_to_task(row: sqlite3.Row) -> TaskRecord:
         status=TaskStatus(str(row["status"])),
         decision=decision,
         created_at=str(row["created_at"]),
+        result_text=str(row["result_text"]) if row["result_text"] is not None else None,
+        error_detail=str(row["error_detail"]) if row["error_detail"] is not None else None,
+    )
+
+
+def _row_to_approval(row: sqlite3.Row) -> ApprovalRecord:
+    files = tuple(
+        ProposedFileChange(
+            relative_path=str(item["relative_path"]),
+            risk_class=FileRiskClass(str(item["risk_class"])),
+            preimage_sha256=str(item["preimage_sha256"]),
+            proposed_content=str(item["proposed_content"]),
+        )
+        for item in json.loads(str(row["files_json"]))
+    )
+    return ApprovalRecord(
+        task_id=str(row["task_id"]),
+        approval_id=str(row["approval_id"]),
+        nonce=str(row["nonce"]),
+        workspace_id=str(row["workspace_id"]),
+        workspace_root_hash=str(row["workspace_root_hash"]),
+        patch_sha256=str(row["patch_sha256"]),
+        unified_diff=str(row["unified_diff"]),
+        files=files,
+        confirmation_phrase=str(row["confirmation_phrase"]),
+        operator_session_id=str(row["operator_session_id"]),
+        status=ApprovalStatus(str(row["status"])),
+        created_at=datetime.fromisoformat(str(row["created_at"])),
+        expires_at=datetime.fromisoformat(str(row["expires_at"])),
+        approved_at=(
+            datetime.fromisoformat(str(row["approved_at"]))
+            if row["approved_at"] is not None
+            else None
+        ),
+        consumed_at=(
+            datetime.fromisoformat(str(row["consumed_at"]))
+            if row["consumed_at"] is not None
+            else None
+        ),
     )

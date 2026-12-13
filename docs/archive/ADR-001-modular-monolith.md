@@ -1,6 +1,8 @@
+> ARCHIVED, SUPERSEDED. Do not implement from this document. See docs/ADR/ADR-000-documentation-hierarchy.md and docs/ARCHITECTURE.md §1.
+
 # ADR-001: Modular monolith for the MVP
 
-- Status: Accepted
+- Status: Accepted (superseded into docs/ARCHITECTURE.md §1)
 - Date: 2026-12-10
 
 ## Context

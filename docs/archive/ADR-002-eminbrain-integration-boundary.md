@@ -1,6 +1,8 @@
+> ARCHIVED, SUPERSEDED. Do not implement from this document. See docs/ADR/ADR-009-eminbrain-boundary.md and docs/ADR/ADR-000-documentation-hierarchy.md.
+
 # ADR-002: LocalAgentBridge as an EminBrain companion subsystem
 
-- Status: Proposed
+- Status: Superseded by ADR-009
 - Date: 2026-12-10
 
 ## Context

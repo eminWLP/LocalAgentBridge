@@ -132,6 +132,8 @@ class TaskRecord:
     status: TaskStatus
     decision: RoutingDecision
     created_at: str
+    result_text: str | None = None
+    error_detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

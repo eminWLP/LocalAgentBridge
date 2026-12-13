@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from urllib.parse import quote_plus
 
 from localagentbridge.domain.enums import ErrorCode
@@ -13,16 +12,9 @@ from localagentbridge.infrastructure.providers.http_transport import (
     UrllibHttpTransport,
     decode_json_response,
 )
+from localagentbridge.ports.search import SearchResultDTO
 
-
-@dataclass(frozen=True, slots=True)
-class SearchResultItem:
-    """Single parsed SearXNG result with source metadata."""
-
-    title: str
-    url: str
-    snippet: str
-    engine: str | None = None
+SearchResultItem = SearchResultDTO
 
 
 class SearxngClient:

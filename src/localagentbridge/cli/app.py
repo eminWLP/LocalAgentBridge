@@ -4,44 +4,25 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from localagentbridge import __version__
-from localagentbridge.application.task_service import TaskService
+from localagentbridge.application.approval_service import ApprovalService
 from localagentbridge.application.vault_service import VaultService
 from localagentbridge.application.workspace_service import WorkspaceService
-from localagentbridge.config.settings import default_config
+from localagentbridge.bootstrap import build_mcp_dispatcher, build_provider, open_repository
+from localagentbridge.config.settings import AppConfig, load_config
 from localagentbridge.domain.entities import WorkspaceRecord
+from localagentbridge.domain.enums import ErrorCode
 from localagentbridge.domain.errors import LABError
 from localagentbridge.infrastructure.filesystem.workspace_reader import LocalWorkspaceReader
 from localagentbridge.infrastructure.logging.setup import configure_logging
 from localagentbridge.infrastructure.monitoring.resources import collect_resource_snapshot
 from localagentbridge.infrastructure.obsidian.vault_reader import LocalObsidianVaultReader
-from localagentbridge.infrastructure.persistence.sqlite import SqliteTaskRepository
-from localagentbridge.infrastructure.providers.ollama import OllamaProvider
-from localagentbridge.mcp.handlers import McpToolDispatcher
+from localagentbridge.infrastructure.providers.ollama_cli import pull_ollama_model_cli
 from localagentbridge.mcp.server import McpStdioServer
-
-
-def default_db_path() -> Path:
-    """Resolve non-roaming local database path (ARCHITECTURE §11)."""
-    env_override = os.environ.get("LAB_DB_PATH")
-    if env_override:
-        return Path(env_override)
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
-    return base / "LocalAgentBridge" / "lab.db"
-
-
-def _open_repo(db_path: Path | None) -> SqliteTaskRepository:
-    target = db_path or default_db_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    return SqliteTaskRepository(target)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,6 +37,12 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        help="Override config.toml path (default: %%APPDATA%%\\LocalAgentBridge\\config.toml).",
+    )
+    parser.add_argument(
         "--db-path",
         type=Path,
         default=None,
@@ -65,9 +52,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("doctor", help="Inspect local environment, safe defaults, and providers.")
 
-    models_parser = sub.add_parser("models", help="Inspect configured local models.")
+    models_parser = sub.add_parser("models", help="Inspect or pull local models.")
     models_sub = models_parser.add_subparsers(dest="models_action")
     models_sub.add_parser("status", help="Show default provider and model configuration.")
+    models_sub.add_parser("list", help="List available models from the configured provider.")
+    pull_cmd = models_sub.add_parser(
+        "pull",
+        help="Pull an Ollama model after explicit interactive confirmation (ADR-010).",
+    )
+    pull_cmd.add_argument("model_id")
 
     ws_parser = sub.add_parser("workspace", help="Manage registered workspaces.")
     ws_sub = ws_parser.add_subparsers(dest="workspace_action")
@@ -77,6 +70,11 @@ def build_parser() -> argparse.ArgumentParser:
     ws_reg.add_argument("workspace_id")
     ws_reg.add_argument("root_path")
     ws_reg.add_argument("--egress", choices=("metadata", "summary", "excerpts"), default="metadata")
+    ws_reg.add_argument(
+        "--allow-propose",
+        action="store_true",
+        help="Allow staging LOCAL_PROPOSE_CHANGE patches (still requires approval).",
+    )
     ws_insp = ws_sub.add_parser("inspect", help="Inspect bounded workspace file inventory.")
     ws_insp.add_argument("workspace_id")
     ws_insp.add_argument("--max-files", type=int, default=100)
@@ -94,6 +92,19 @@ def build_parser() -> argparse.ArgumentParser:
     v_search.add_argument("vault_id")
     v_search.add_argument("query")
 
+    review_cmd = sub.add_parser("review", help="Review a staged change proposal (ADR-004).")
+    review_cmd.add_argument("task_id")
+
+    approve_cmd = sub.add_parser("approve", help="Interactively approve a staged proposal.")
+    approve_cmd.add_argument("task_id")
+    approve_cmd.add_argument("--patch-sha256", required=True)
+
+    reject_cmd = sub.add_parser("reject", help="Reject a staged proposal.")
+    reject_cmd.add_argument("task_id")
+
+    apply_cmd = sub.add_parser("apply", help="Atomically apply an approved proposal.")
+    apply_cmd.add_argument("task_id")
+
     hist = sub.add_parser("history", help="List recent task records from SQLite.")
     hist.add_argument("--limit", type=int, default=20)
     search_cmd = sub.add_parser("search", help="Search task history via SQLite FTS5.")
@@ -105,62 +116,43 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    input_fn: Callable[[str], str] = input,
+) -> int:
     """Run the CLI."""
     parser = build_parser()
     args = parser.parse_args(argv)
-    cfg = default_config()
+    try:
+        cfg = load_config(args.config)
+    except LABError as exc:
+        print(json.dumps({"error": exc.code.value, "message": exc.message}))
+        return 1
 
     if args.command == "doctor":
-        resources = collect_resource_snapshot()
-        ollama_health = OllamaProvider(cfg.ollama_base_url, timeout_seconds=1.5).health()
-        report = {
-            "version": __version__,
-            "python": sys.version.split()[0],
-            "provider": cfg.provider,
-            "ollama_base_url": cfg.ollama_base_url,
-            "ollama_status": ollama_health.status.value,
-            "workspace_read_only": cfg.workspace_read_only,
-            "egress_mode": cfg.egress_mode,
-            "git_enabled": cfg.git_enabled,
-            "web_search_enabled": cfg.web_search_enabled,
-            "ram_free_mb": resources.ram_free_mb,
-            "vram_free_mb": resources.vram_free_mb,
-        }
-        print(json.dumps(report, indent=2))
-        return 0
+        return _handle_doctor(cfg)
 
     if args.command == "models":
-        print(json.dumps({"provider": cfg.provider, "ollama_base_url": cfg.ollama_base_url}))
-        return 0
+        return _handle_models(args, cfg, input_fn=input_fn)
 
     if args.command == "workspace":
-        return _handle_workspace(args, cfg.workspace_read_only, cfg.egress_mode)
+        return _handle_workspace(args, cfg)
 
     if args.command == "vault":
         return _handle_vault(args)
+
+    if args.command in {"review", "approve", "reject", "apply"}:
+        return _handle_approval(args, cfg, input_fn=input_fn)
 
     if args.command in {"history", "search", "clear-history"}:
         return _handle_history(args)
 
     if args.command == "mcp-serve":
         configure_logging(cfg.logging_level)
-        repo = _open_repo(args.db_path)
+        repo = open_repository(args.db_path)
         try:
-            ws_service = WorkspaceService(LocalWorkspaceReader())
-            for ws in repo.list_workspaces(kind="workspace"):
-                ws_service.register(
-                    ws.workspace_id,
-                    ws.root_path,
-                    read_only=ws.read_only,
-                    egress_mode=ws.egress_mode,
-                    allow_hardlinks=ws.allow_hardlinks,
-                )
-            dispatcher = McpToolDispatcher(
-                workspace_service=ws_service,
-                task_service=TaskService(repository=repo),
-                searxng_configured=cfg.web_search_enabled,
-            )
+            dispatcher = build_mcp_dispatcher(cfg, repo)
             McpStdioServer(dispatcher).serve()
             return 0
         finally:
@@ -169,28 +161,123 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0
 
 
-def _handle_workspace(
+def _handle_doctor(cfg: AppConfig) -> int:
+    resources = collect_resource_snapshot()
+    provider = build_provider(cfg)
+    try:
+        health = provider.health()
+    finally:
+        provider.close()
+    report = {
+        "version": __version__,
+        "python": sys.version.split()[0],
+        "provider": cfg.provider,
+        "ollama_base_url": cfg.ollama_base_url,
+        "ollama_status": health.status.value,
+        "provider_version": health.version,
+        "allow_non_loopback": cfg.allow_non_loopback,
+        "workspace_read_only": cfg.workspace_read_only,
+        "egress_mode": cfg.egress_mode,
+        "git_enabled": cfg.git_enabled,
+        "web_search_enabled": cfg.web_search_enabled,
+        "ram_free_mb": resources.ram_free_mb,
+        "vram_free_mb": resources.vram_free_mb,
+    }
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def _handle_models(
     args: argparse.Namespace,
-    default_read_only: bool,
-    default_egress: str,
+    cfg: AppConfig,
+    *,
+    input_fn: Callable[[str], str],
 ) -> int:
-    action = args.workspace_action
-    if action == "defaults" or action is None:
-        print(json.dumps({"read_only": default_read_only, "egress_mode": default_egress}))
+    action = args.models_action
+    if action in (None, "status"):
+        print(
+            json.dumps(
+                {
+                    "provider": cfg.provider,
+                    "ollama_base_url": cfg.ollama_base_url,
+                    "default_model": cfg.default_model,
+                }
+            )
+        )
         return 0
 
-    repo = _open_repo(args.db_path)
+    if action == "list":
+        provider = build_provider(cfg)
+        try:
+            models = provider.list_models()
+            print(
+                json.dumps(
+                    {
+                        "provider": cfg.provider,
+                        "models": [
+                            {"model_id": m.model_id, "size_bytes": m.size_bytes} for m in models
+                        ],
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        except LABError as exc:
+            print(json.dumps({"error": exc.code.value, "message": exc.message}))
+            return 1
+        finally:
+            provider.close()
+
+    if action == "pull":
+        if cfg.provider != "ollama":
+            print(json.dumps({"error": "unsupported", "message": "Pull only supports Ollama."}))
+            return 1
+        answer = input_fn(f"Pull Ollama model '{args.model_id}' from registry? [y/N]: ")
+        if answer.strip().lower() not in {"y", "yes"}:
+            print(json.dumps({"cancelled": True, "model_id": args.model_id}))
+            return 1
+        try:
+            res = pull_ollama_model_cli(
+                cfg.ollama_base_url,
+                str(args.model_id),
+                allow_non_loopback=cfg.allow_non_loopback,
+                confirmed=True,
+            )
+            print(json.dumps({"pulled": str(args.model_id), "response": res}))
+            return 0
+        except LABError as exc:
+            print(json.dumps({"error": exc.code.value, "message": exc.message}))
+            return 1
+    return 0
+
+
+def _handle_workspace(args: argparse.Namespace, cfg: AppConfig) -> int:
+    action = args.workspace_action
+    if action in (None, "defaults"):
+        print(json.dumps({"read_only": cfg.workspace_read_only, "egress_mode": cfg.egress_mode}))
+        return 0
+
+    repo = open_repository(args.db_path)
     try:
         if action == "register":
             resolved = str(Path(args.root_path).resolve())
             record = WorkspaceRecord(
                 workspace_id=str(args.workspace_id),
                 root_path=resolved,
-                read_only=True,
+                read_only=not bool(args.allow_propose),
                 egress_mode=str(args.egress),
             )
             repo.save_workspace(record, kind="workspace")
-            print(json.dumps({"registered": record.workspace_id, "root_path": record.root_path}))
+            print(
+                json.dumps(
+                    {
+                        "registered": record.workspace_id,
+                        "root_path": record.root_path,
+                        "read_only": record.read_only,
+                        "egress_mode": record.egress_mode,
+                    }
+                )
+            )
             return 0
 
         if action == "list":
@@ -243,7 +330,7 @@ def _handle_workspace(
 
 def _handle_vault(args: argparse.Namespace) -> int:
     action = args.vault_action
-    repo = _open_repo(args.db_path)
+    repo = open_repository(args.db_path)
     try:
         if action == "register":
             resolved = str(Path(args.root_path).resolve())
@@ -259,7 +346,7 @@ def _handle_vault(args: argparse.Namespace) -> int:
             )
             return 0
 
-        if action == "list" or action is None:
+        if action in (None, "list"):
             items = [
                 {
                     "vault_id": v.workspace_id,
@@ -321,8 +408,92 @@ def _handle_vault(args: argparse.Namespace) -> int:
     return 0
 
 
+def _handle_approval(
+    args: argparse.Namespace,
+    cfg: AppConfig,
+    *,
+    input_fn: Callable[[str], str],
+) -> int:
+    repo = open_repository(args.db_path)
+    approvals = ApprovalService(
+        default_expiry_minutes=cfg.approval_expiry_minutes,
+        repository=repo,
+    )
+    try:
+        task_id = str(args.task_id)
+        if args.command == "review":
+            rec = approvals.get(task_id)
+            print(
+                json.dumps(
+                    {
+                        "task_id": rec.task_id,
+                        "approval_id": rec.approval_id,
+                        "status": rec.status.value,
+                        "workspace_id": rec.workspace_id,
+                        "patch_sha256": rec.patch_sha256,
+                        "confirmation_phrase": rec.confirmation_phrase,
+                        "expires_at": rec.expires_at.isoformat(),
+                        "files": [
+                            {
+                                "relative_path": f.relative_path,
+                                "risk_class": f.risk_class.value,
+                                "preimage_sha256": f.preimage_sha256,
+                            }
+                            for f in rec.files
+                        ],
+                        "unified_diff": rec.unified_diff[:8192],
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+
+        if args.command == "approve":
+            rec = approvals.get(task_id)
+            phrase = input_fn(f"Type confirmation phrase '{rec.confirmation_phrase}' to approve: ")
+            approved = approvals.approve(
+                task_id,
+                patch_sha256=str(args.patch_sha256),
+                confirmation_input=phrase,
+            )
+            print(json.dumps({"task_id": approved.task_id, "status": approved.status.value}))
+            return 0
+
+        if args.command == "reject":
+            rejected = approvals.reject(task_id)
+            print(json.dumps({"task_id": rejected.task_id, "status": rejected.status.value}))
+            return 0
+
+        if args.command == "apply":
+            rec = approvals.get(task_id)
+            ws = repo.get_workspace(rec.workspace_id)
+            if ws is None:
+                raise LABError(
+                    ErrorCode.NOT_FOUND,
+                    f"Workspace {rec.workspace_id!r} not found in repository.",
+                )
+            consumed, backups = approvals.apply_approved(task_id, workspace=ws)
+            print(
+                json.dumps(
+                    {
+                        "task_id": consumed.task_id,
+                        "status": consumed.status.value,
+                        "backups": [str(b) for b in backups],
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+    except LABError as exc:
+        print(json.dumps({"error": exc.code.value, "message": exc.message}))
+        return 1
+    finally:
+        repo.close()
+    return 0
+
+
 def _handle_history(args: argparse.Namespace) -> int:
-    repo = _open_repo(args.db_path)
+    repo = open_repository(args.db_path)
     try:
         if args.command == "history":
             tasks = repo.list_recent(limit=int(args.limit))
@@ -335,6 +506,7 @@ def _handle_history(args: argparse.Namespace) -> int:
                                 "workspace_id": t.workspace_id,
                                 "status": t.status.value,
                                 "category": t.decision.category.value,
+                                "error_detail": t.error_detail,
                             }
                             for t in tasks
                         ]

@@ -6,57 +6,29 @@ import difflib
 import hashlib
 import os
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from enum import StrEnum
 from pathlib import Path
 
 from localagentbridge.domain.entities import WorkspaceRecord
 from localagentbridge.domain.enums import ErrorCode, FileRiskClass
 from localagentbridge.domain.errors import LABError, PolicyViolationError
 from localagentbridge.domain.policies import classify_file_risk
+from localagentbridge.ports.approval_repository import (
+    ApprovalRecord,
+    ApprovalRepository,
+    ApprovalStatus,
+    ProposedFileChange,
+)
 
-
-class ApprovalStatus(StrEnum):
-    """Lifecycle states of an approval record (SECURITY §4.2)."""
-
-    PENDING = "PENDING"
-    APPROVED = "APPROVED"
-    REJECTED = "REJECTED"
-    EXPIRED = "EXPIRED"
-    CONSUMED = "CONSUMED"
-    INVALIDATED = "INVALIDATED"
-
-
-@dataclass(frozen=True, slots=True)
-class ProposedFileChange:
-    """Single staged file modification with preimage hash and risk class."""
-
-    relative_path: str
-    risk_class: FileRiskClass
-    preimage_sha256: str
-    proposed_content: str
-
-
-@dataclass(frozen=True, slots=True)
-class ApprovalRecord:
-    """Complete approval record (SECURITY §4.2)."""
-
-    task_id: str
-    approval_id: str
-    nonce: str
-    workspace_id: str
-    workspace_root_hash: str
-    patch_sha256: str
-    unified_diff: str
-    files: tuple[ProposedFileChange, ...]
-    confirmation_phrase: str
-    operator_session_id: str
-    status: ApprovalStatus
-    created_at: datetime
-    expires_at: datetime
-    approved_at: datetime | None = None
-    consumed_at: datetime | None = None
+__all__ = [
+    "ApprovalRecord",
+    "ApprovalService",
+    "ApprovalStatus",
+    "ProposedFileChange",
+    "build_unified_diff",
+    "sha256_text",
+]
 
 
 def sha256_text(text: str) -> str:
@@ -79,15 +51,42 @@ def build_unified_diff(
     return "".join(lines)
 
 
+class InMemoryApprovalRepository:
+    """Default in-memory ApprovalRepository when SQLite is not provided."""
+
+    def __init__(self) -> None:
+        self._records: dict[str, ApprovalRecord] = {}
+        self._used_nonces: set[str] = set()
+
+    def save_approval(self, record: ApprovalRecord) -> None:
+        self._records[record.task_id] = record
+
+    def get_approval(self, task_id: str) -> ApprovalRecord | None:
+        return self._records.get(task_id)
+
+    def list_approvals(self, limit: int = 50) -> list[ApprovalRecord]:
+        return list(reversed(list(self._records.values())))[:limit]
+
+    def is_nonce_used(self, nonce: str) -> bool:
+        return nonce in self._used_nonces
+
+    def mark_nonce_used(self, nonce: str) -> None:
+        self._used_nonces.add(nonce)
+
+
 class ApprovalService:
     """Local-only approval and atomic apply service (never exposed via MCP)."""
 
-    def __init__(self, *, default_expiry_minutes: int = 30) -> None:
+    def __init__(
+        self,
+        *,
+        default_expiry_minutes: int = 30,
+        repository: ApprovalRepository | None = None,
+    ) -> None:
         if not 5 <= default_expiry_minutes <= 60:
             raise ValueError("Approval expiry must be between 5 and 60 minutes.")
         self._default_expiry_minutes = default_expiry_minutes
-        self._records: dict[str, ApprovalRecord] = {}
-        self._used_nonces: set[str] = set()
+        self._repo: ApprovalRepository = repository or InMemoryApprovalRepository()
 
     def propose(
         self,
@@ -148,14 +147,20 @@ class ApprovalService:
             created_at=current_time,
             expires_at=current_time + timedelta(minutes=ttl),
         )
-        self._records[task_id] = record
+        self._repo.save_approval(record)
         return record
 
     def get(self, task_id: str) -> ApprovalRecord:
-        rec = self._records.get(task_id)
+        rec = self._repo.get_approval(task_id)
         if rec is None:
             raise LABError(ErrorCode.NOT_FOUND, f"No proposal for task {task_id!r}.")
         return rec
+
+    def find(self, task_id: str) -> ApprovalRecord | None:
+        return self._repo.get_approval(task_id)
+
+    def list_proposals(self, limit: int = 50) -> list[ApprovalRecord]:
+        return self._repo.list_approvals(limit=limit)
 
     def approve(
         self,
@@ -176,7 +181,7 @@ class ApprovalService:
             )
         if current_time >= rec.expires_at:
             expired = replace(rec, status=ApprovalStatus.EXPIRED)
-            self._records[task_id] = expired
+            self._repo.save_approval(expired)
             raise PolicyViolationError(ErrorCode.PERMISSION_DENIED, "Approval has expired.")
         if patch_sha256 != rec.patch_sha256:
             raise PolicyViolationError(
@@ -194,13 +199,13 @@ class ApprovalService:
             status=ApprovalStatus.APPROVED,
             approved_at=current_time,
         )
-        self._records[task_id] = approved
+        self._repo.save_approval(approved)
         return approved
 
     def reject(self, task_id: str) -> ApprovalRecord:
         rec = self.get(task_id)
         rejected = replace(rec, status=ApprovalStatus.REJECTED)
-        self._records[task_id] = rejected
+        self._repo.save_approval(rejected)
         return rejected
 
     def apply_approved(
@@ -220,24 +225,29 @@ class ApprovalService:
                 f"Proposal must be APPROVED before apply (got {rec.status.value}).",
             )
         if current_time >= rec.expires_at:
-            self._records[task_id] = replace(rec, status=ApprovalStatus.EXPIRED)
+            self._repo.save_approval(replace(rec, status=ApprovalStatus.EXPIRED))
             raise PolicyViolationError(
-                ErrorCode.PERMISSION_DENIED, "Approval expired before apply."
+                ErrorCode.PERMISSION_DENIED,
+                "Approval expired before apply.",
             )
-        if rec.nonce in self._used_nonces:
+        if self._repo.is_nonce_used(rec.nonce):
             raise PolicyViolationError(
-                ErrorCode.PERMISSION_DENIED, "Approval nonce replay rejected."
+                ErrorCode.PERMISSION_DENIED,
+                "Approval nonce replay rejected.",
             )
         if sha256_text(rec.unified_diff) != rec.patch_sha256:
-            self._records[task_id] = replace(rec, status=ApprovalStatus.INVALIDATED)
-            raise PolicyViolationError(ErrorCode.PERMISSION_DENIED, "Patch hash mismatch on apply.")
+            self._repo.save_approval(replace(rec, status=ApprovalStatus.INVALIDATED))
+            raise PolicyViolationError(
+                ErrorCode.PERMISSION_DENIED,
+                "Patch hash mismatch on apply.",
+            )
 
         root = Path(workspace.root_path)
         for item in rec.files:
             target = root / item.relative_path
             current_text = target.read_text(encoding="utf-8") if target.exists() else ""
             if sha256_text(current_text) != item.preimage_sha256:
-                self._records[task_id] = replace(rec, status=ApprovalStatus.INVALIDATED)
+                self._repo.save_approval(replace(rec, status=ApprovalStatus.INVALIDATED))
                 raise PolicyViolationError(
                     ErrorCode.PERMISSION_DENIED,
                     f"Preimage changed on disk for {item.relative_path!r}; new approval required.",
@@ -255,7 +265,7 @@ class ApprovalService:
             tmp_path.write_text(item.proposed_content, encoding="utf-8")
             os.replace(tmp_path, target)
 
-        self._used_nonces.add(rec.nonce)
+        self._repo.mark_nonce_used(rec.nonce)
         consumed = replace(rec, status=ApprovalStatus.CONSUMED, consumed_at=current_time)
-        self._records[task_id] = consumed
+        self._repo.save_approval(consumed)
         return consumed, backups
