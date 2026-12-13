@@ -1,6 +1,6 @@
 # ADR-005: Egress policy for host responses
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** D3 (excerpts available, off by default).
 

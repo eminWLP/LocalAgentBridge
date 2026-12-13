@@ -1,6 +1,6 @@
 # ADR-000: Documentation hierarchy and archive policy
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** Approve the hierarchy below.
 

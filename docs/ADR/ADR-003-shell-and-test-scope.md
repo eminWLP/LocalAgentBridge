@@ -1,6 +1,6 @@
 # ADR-003: Shell and test execution scope
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** D6.
 

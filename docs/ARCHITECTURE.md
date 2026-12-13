@@ -50,11 +50,13 @@ src/localagentbridge/
   application/      orchestrator.py, routing.py, task_service.py, approval_service.py,
                     workspace_service.py, search_service.py, egress_service.py
   ports/            model_provider.py, task_repository.py, tool.py, workspace.py
+                    (optional post-MVP: vault.py under ADR-011)
   infrastructure/
     providers/      ollama.py, llamacpp.py
     persistence/    sqlite.py, migrations/
     search/         searxng.py, fetcher.py, extractor.py
     filesystem/     safe_paths.py, file_identity.py, ignore_rules.py
+    obsidian/       (optional post-MVP: vault_reader.py, vault_index.py under ADR-011)
     git/            git_cli.py                     (optional; ADR-006)
     monitoring/     resources.py                   (see §14)
     logging/        setup.py, redaction.py

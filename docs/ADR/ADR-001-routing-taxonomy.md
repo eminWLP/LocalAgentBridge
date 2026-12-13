@@ -1,6 +1,6 @@
 # ADR-001: Task category taxonomy and routing decision schema
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** Approve the enum.
 

@@ -1,6 +1,6 @@
 # ADR-004: Approval channel, binding and record schema
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** D4 (expiry default).
 

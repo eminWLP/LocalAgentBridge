@@ -1,6 +1,6 @@
 # ADR-007: Windows path and file identity policy
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** None required.
 

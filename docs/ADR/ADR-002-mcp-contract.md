@@ -1,6 +1,6 @@
 # ADR-002: MCP tool contract
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** Approve the tool set.
 

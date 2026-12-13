@@ -1,6 +1,6 @@
 # ADR-006: Git invocation hardening
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** D5 (Git off by default in MVP).
 

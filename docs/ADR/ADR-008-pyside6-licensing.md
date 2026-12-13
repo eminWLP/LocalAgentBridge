@@ -1,6 +1,6 @@
 # ADR-008: PySide6 licensing and distribution obligations
 
-- **Status:** Proposed (verification pending)
+- **Status:** Accepted (verification pending)
 - **Date:** 2026-12-10
 
 ## Context

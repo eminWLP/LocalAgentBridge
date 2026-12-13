@@ -1,6 +1,6 @@
 # ADR-009: EminBrain integration boundary
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** D8 (integration timing).
 

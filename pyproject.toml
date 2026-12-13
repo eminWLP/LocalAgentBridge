@@ -30,7 +30,7 @@ dev = [
 ]
 
 [project.scripts]
-lab = "localagentbridge.cli:main"
+lab = "localagentbridge.cli.app:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

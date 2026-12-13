@@ -105,6 +105,7 @@ Each sprint must pass its exit criteria before the next one starts. A feature co
 - Plugin runner, after a dedicated security ADR and Windows validation.
 - Additional providers, a benchmark dashboard, browser automation, and multi-device inference, only when justified.
 - EminBrain integration under ADR-009.
+- Obsidian Vault read-only adapter under ADR-011 (requires Sprint 2+ path/egress foundations and Accepted ADR-011).
 
 ## Release gates
 

@@ -1,6 +1,6 @@
 # ADR-010: Local service endpoints and outbound URL policy
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-10
 - **Owner decision:** D7 (non-public search endpoints).
 
