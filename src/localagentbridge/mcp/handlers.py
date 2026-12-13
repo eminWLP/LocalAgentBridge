@@ -6,7 +6,10 @@ from collections.abc import Callable
 from typing import Any
 
 from localagentbridge import __version__
-from localagentbridge.application.approval_service import ApprovalService
+from localagentbridge.application.approval_service import (
+    ApprovalService,
+    parse_proposed_file_blocks,
+)
 from localagentbridge.application.egress_service import EgressService, redact_secrets
 from localagentbridge.application.task_service import TaskService
 from localagentbridge.application.vault_service import VaultService
@@ -194,13 +197,34 @@ class McpToolDispatcher:
                 category_hint=hint,
                 context_text=context_text,
             )
+            proposal_staged = False
+            proposal_error: str | None = None
+            if (
+                task.decision.category == TaskCategory.LOCAL_PROPOSE_CHANGE
+                and task.result_text
+                and self._approvals is not None
+                and not is_vault
+            ):
+                changes = parse_proposed_file_blocks(task.result_text)
+                if changes:
+                    try:
+                        self._approvals.propose(
+                            task_id=task.task_id,
+                            workspace=ws,
+                            changes=changes,
+                            operator_session_id="mcp-staged",
+                        )
+                        proposal_staged = True
+                    except LABError as exc:
+                        proposal_error = f"{exc.code.value}: {exc.message}"
             return self._egress.filter_metadata(
                 {
                     "task_id": task.task_id,
                     "status": task.status.value,
                     "category": task.decision.category.value,
                     "reason_codes": list(task.decision.reason_codes),
-                    "error_detail": task.error_detail,
+                    "proposal_staged": proposal_staged,
+                    "error_detail": proposal_error or task.error_detail,
                 },
                 provenance="lab.delegate_task",
             ).to_dict()
@@ -248,8 +272,11 @@ class McpToolDispatcher:
         if name == "lab_analyze_logs":
             ws_id = str(args["workspace_id"])
             rel = str(args["relative_path"])
-            ws, _ = self._resolve_workspace_or_vault(ws_id)
-            text = self._ws.read_text(ws_id, rel)
+            ws, is_vault = self._resolve_workspace_or_vault(ws_id)
+            if is_vault and self._vaults is not None:
+                text = self._vaults.read_note_text_bounded(ws_id, rel)
+            else:
+                text = self._ws.read_text(ws_id, rel)
             lines = text.splitlines()
             error_lines = sum(1 for ln in lines if "error" in ln.lower())
             log_meta: dict[str, Any] = {

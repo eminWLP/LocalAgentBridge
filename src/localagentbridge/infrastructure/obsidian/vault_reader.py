@@ -83,8 +83,13 @@ class LocalObsidianVaultReader:
         vault: WorkspaceRecord,
         *,
         max_notes: int = 500,
+        max_total_bytes: int = 2 * 1024 * 1024,
     ) -> list[VaultNoteMetadata]:
-        entries = self._ws_reader.list_files(vault, max_files=max_notes)
+        entries = self._ws_reader.list_files(
+            vault,
+            max_files=max_notes,
+            max_total_bytes=max_total_bytes,
+        )
         notes: list[VaultNoteMetadata] = []
         for entry in entries:
             if not entry.relative_path.lower().endswith(".md"):

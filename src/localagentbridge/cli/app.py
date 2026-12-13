@@ -9,10 +9,15 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from localagentbridge import __version__
-from localagentbridge.application.approval_service import ApprovalService
 from localagentbridge.application.vault_service import VaultService
 from localagentbridge.application.workspace_service import WorkspaceService
-from localagentbridge.bootstrap import build_mcp_dispatcher, build_provider, open_repository
+from localagentbridge.bootstrap import (
+    build_approval_service,
+    build_mcp_dispatcher,
+    build_provider,
+    default_log_file,
+    open_repository,
+)
 from localagentbridge.config.settings import AppConfig, load_config
 from localagentbridge.domain.entities import WorkspaceRecord
 from localagentbridge.domain.enums import ErrorCode
@@ -111,6 +116,13 @@ def build_parser() -> argparse.ArgumentParser:
     search_cmd.add_argument("query")
     sub.add_parser("clear-history", help="Delete all persisted task records.")
 
+    prune_cmd = sub.add_parser("prune", help="Remove expired staging artifacts and old history.")
+    prune_cmd.add_argument("--history-days", type=int, default=None)
+    prune_cmd.add_argument("--staging-days", type=int, default=None)
+
+    export_cmd = sub.add_parser("export", help="Export redacted metadata backup JSON.")
+    export_cmd.add_argument("output_path", type=Path)
+
     sub.add_parser("mcp-serve", help="Run the canonical 9-tool MCP STDIO server (ADR-002).")
 
     return parser
@@ -145,14 +157,14 @@ def main(
     if args.command in {"review", "approve", "reject", "apply"}:
         return _handle_approval(args, cfg, input_fn=input_fn)
 
-    if args.command in {"history", "search", "clear-history"}:
-        return _handle_history(args)
+    if args.command in {"history", "search", "clear-history", "prune", "export"}:
+        return _handle_history(args, cfg)
 
     if args.command == "mcp-serve":
-        configure_logging(cfg.logging_level)
+        configure_logging(cfg.logging_level, log_file=default_log_file(args.db_path))
         repo = open_repository(args.db_path)
         try:
-            dispatcher = build_mcp_dispatcher(cfg, repo)
+            dispatcher = build_mcp_dispatcher(cfg, repo, db_path=args.db_path)
             McpStdioServer(dispatcher).serve()
             return 0
         finally:
@@ -178,6 +190,8 @@ def _handle_doctor(cfg: AppConfig) -> int:
         "allow_non_loopback": cfg.allow_non_loopback,
         "workspace_read_only": cfg.workspace_read_only,
         "egress_mode": cfg.egress_mode,
+        "retention_staging_days": cfg.retention_staging_days,
+        "retention_history_days": cfg.retention_history_days,
         "git_enabled": cfg.git_enabled,
         "web_search_enabled": cfg.web_search_enabled,
         "ram_free_mb": resources.ram_free_mb,
@@ -415,10 +429,7 @@ def _handle_approval(
     input_fn: Callable[[str], str],
 ) -> int:
     repo = open_repository(args.db_path)
-    approvals = ApprovalService(
-        default_expiry_minutes=cfg.approval_expiry_minutes,
-        repository=repo,
-    )
+    approvals = build_approval_service(cfg, repo, db_path=args.db_path)
     try:
         task_id = str(args.task_id)
         if args.command == "review":
@@ -492,7 +503,7 @@ def _handle_approval(
     return 0
 
 
-def _handle_history(args: argparse.Namespace) -> int:
+def _handle_history(args: argparse.Namespace, cfg: AppConfig) -> int:
     repo = open_repository(args.db_path)
     try:
         if args.command == "history":
@@ -530,6 +541,26 @@ def _handle_history(args: argparse.Namespace) -> int:
         if args.command == "clear-history":
             deleted = repo.clear_history()
             print(json.dumps({"deleted_tasks": deleted}))
+            return 0
+        if args.command == "prune":
+            h_days = (
+                int(args.history_days)
+                if args.history_days is not None
+                else cfg.retention_history_days
+            )
+            s_days = (
+                int(args.staging_days)
+                if args.staging_days is not None
+                else cfg.retention_staging_days
+            )
+            approvals = build_approval_service(cfg, repo, db_path=args.db_path)
+            pruned = repo.prune_older_than(days=h_days)
+            pruned["pruned_staging"] = approvals.prune_expired_staging(retention_days=s_days)
+            print(json.dumps(pruned, indent=2))
+            return 0
+        if args.command == "export":
+            out = repo.export_redacted(Path(args.output_path))
+            print(json.dumps({"exported": str(out)}))
             return 0
     finally:
         repo.close()

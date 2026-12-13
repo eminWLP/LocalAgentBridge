@@ -26,6 +26,7 @@ class LocalWorkspaceReader:
         *,
         max_files: int = 500,
         max_depth: int = 10,
+        max_total_bytes: int = 2 * 1024 * 1024,
     ) -> list[FileEntry]:
         root = get_canonical_long_path(Path(workspace.root_path))
         if not root.exists() or not root.is_dir():
@@ -43,6 +44,8 @@ class LocalWorkspaceReader:
             depth=0,
             max_depth=max_depth,
             max_files=max_files,
+            max_total_bytes=max_total_bytes,
+            total_bytes_acc=[0],
             allow_hardlinks=workspace.allow_hardlinks,
             entries=entries,
         )
@@ -56,6 +59,8 @@ class LocalWorkspaceReader:
         depth: int,
         max_depth: int,
         max_files: int,
+        max_total_bytes: int,
+        total_bytes_acc: list[int],
         allow_hardlinks: bool,
         entries: list[FileEntry],
     ) -> None:
@@ -72,7 +77,8 @@ class LocalWorkspaceReader:
             if is_reparse_point(item_path) or item.is_symlink():
                 continue
 
-            rel_str = item_path.relative_to(root).as_posix()
+            long_item_path = get_canonical_long_path(item_path)
+            rel_str = long_item_path.relative_to(root).as_posix()
             if is_excluded_relative_path(rel_str):
                 continue
 
@@ -83,6 +89,8 @@ class LocalWorkspaceReader:
                     depth=depth + 1,
                     max_depth=max_depth,
                     max_files=max_files,
+                    max_total_bytes=max_total_bytes,
+                    total_bytes_acc=total_bytes_acc,
                     allow_hardlinks=allow_hardlinks,
                     entries=entries,
                 )
@@ -90,10 +98,14 @@ class LocalWorkspaceReader:
                 identity = get_file_identity(item_path)
                 if not allow_hardlinks and identity.link_count > 1:
                     continue
+                size_bytes = item.stat(follow_symlinks=False).st_size
+                if total_bytes_acc[0] + size_bytes > max_total_bytes:
+                    continue
+                total_bytes_acc[0] += size_bytes
                 entries.append(
                     FileEntry(
                         relative_path=rel_str,
-                        size_bytes=item.stat(follow_symlinks=False).st_size,
+                        size_bytes=size_bytes,
                     )
                 )
 

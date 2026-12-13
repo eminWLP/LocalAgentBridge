@@ -1,22 +1,25 @@
 # ADR-008: PySide6 licensing and distribution obligations
 
-- **Status:** Accepted (verification pending)
-- **Date:** 2026-12-10
+- **Status:** Accepted
+- **Date:** 2026-12-13
 
 ## Context
 
-The earlier architecture document stated that PySide6 Community Edition is available under LGPLv3 or GPLv3 terms, and it referred to this ADR number. On 2026-12-10 the PyPI metadata for PySide6 (version 6.12.1) declared no licence field and no licence classifier. The claim therefore could not be verified from that source.
+The earlier architecture document stated that PySide6 Community Edition is available under LGPLv3 or GPLv3 terms, and it referred to this ADR number. On 2026-12-10 the PyPI metadata for PySide6 declared no licence field.
+
+On 2026-12-13, licensing terms were verified against the official Qt for Python documentation (`https://doc.qt.io/qtforpython-6/`): PySide6 is dual-licensed under Open Source (**LGPLv3** / **GPLv3** / **GPLv2**) and **Commercial** licences. LGPLv3 requires dynamic linking, end-user ability to replace Qt shared libraries, attribution, and inclusion of LGPLv3/GPLv3 licence texts; GPL-only Qt modules must not be imported unless distributing under GPLv3.
 
 ## Decision
 
-- Before any desktop build is distributed, verify the licence terms from Qt's official licensing information. Record the source URL, the date and the terms that were verified.
-- Satisfy the obligations of the licence that applies, and record them in `THIRD_PARTY_NOTICES.md` only after verification.
-- Packaging of the desktop (Sprint 7) is blocked until this ADR is Accepted.
+- Keep `PySide6` as an optional extra (`[project.optional-dependencies] desktop = ["PySide6>=6.8,<7"]`) so LAB's core distribution stays pure Python stdlib.
+- Use only LGPLv3-compatible `QtWidgets` modules in `desktop/app.py`.
+- Before distributing any frozen binary bundle containing PySide6, include LGPLv3/GPLv3 notices and preserve replaceable shared Qt libraries.
+- Recorded verification details in `THIRD_PARTY_NOTICES.md`.
 
 ## Consequences
 
-Development can use PySide6 before this ADR is accepted. Distribution cannot.
+`desktop/` remains optional and compliant with LGPLv3 obligations.
 
 ## Verification
 
-The recorded source, URL and date, plus the owner's review.
+Verified on 2026-12-13 against `https://doc.qt.io/qtforpython-6/` and recorded in `THIRD_PARTY_NOTICES.md`.

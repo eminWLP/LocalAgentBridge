@@ -1,10 +1,14 @@
-"""Workspace read-only port."""
+"""Workspace read-only port and target-path validation callback."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import Protocol
 
 from localagentbridge.domain.entities import FileEntry, WorkspaceRecord
+
+TargetPathValidator = Callable[[Path, str, bool], tuple[Path, str]]
 
 
 class WorkspacePort(Protocol):
@@ -16,6 +20,7 @@ class WorkspacePort(Protocol):
         *,
         max_files: int = 500,
         max_depth: int = 10,
+        max_total_bytes: int = 2 * 1024 * 1024,
     ) -> list[FileEntry]:
         """List non-excluded files under workspace root."""
         ...

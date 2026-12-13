@@ -125,3 +125,26 @@ def test_final_path_verified_and_normal_read_succeeds(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("LocalAgentBridge", encoding="utf-8")
     content = read_safe_text_file(tmp_path, "README.md")
     assert content == "LocalAgentBridge"
+
+
+def test_git_directory_excluded(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    with pytest.raises(PathSafetyError) as exc:
+        read_safe_text_file(tmp_path, ".git/HEAD")
+    assert exc.value.code == ErrorCode.EXCLUSION_DENIED
+
+
+def test_approval_service_rejects_traversal_target_paths(tmp_path: Path) -> None:
+    from localagentbridge.application.approval_service import ApprovalService
+    from localagentbridge.infrastructure.filesystem.safe_paths import validate_propose_target_path
+
+    ws = WorkspaceRecord(workspace_id="w1", root_path=str(tmp_path), read_only=False)
+    svc = ApprovalService(
+        path_validator=lambda root, rel, allow_hl: validate_propose_target_path(
+            root, rel, allow_hardlinks=allow_hl
+        )
+    )
+    for bad_rel in ("../outside.txt", "C:\\Windows\\system.ini", "CON", "a.txt:stream"):
+        with pytest.raises(PathSafetyError):
+            svc.propose(task_id="t-bad", workspace=ws, changes=[(bad_rel, "pwn")])

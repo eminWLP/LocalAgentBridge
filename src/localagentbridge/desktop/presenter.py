@@ -8,6 +8,7 @@ from localagentbridge.application.approval_service import ApprovalRecord, Approv
 from localagentbridge.application.task_service import TaskService
 from localagentbridge.domain.entities import ResourceSnapshot, TaskRecord
 from localagentbridge.domain.enums import ProviderStatus
+from localagentbridge.ports.task_repository import TaskRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,9 +29,19 @@ class DesktopPresenter:
         *,
         task_service: TaskService,
         approval_service: ApprovalService,
+        task_repository: TaskRepository | None = None,
     ) -> None:
         self._tasks = task_service
         self._approvals = approval_service
+        self._repo = task_repository
+
+    def recent_tasks(self, limit: int = 20) -> list[TaskRecord]:
+        if self._repo is None:
+            return []
+        return self._repo.list_recent(limit=limit)
+
+    def list_proposals(self, limit: int = 50) -> list[ApprovalRecord]:
+        return self._approvals.list_proposals(limit=limit)
 
     def status_view(
         self,
@@ -38,13 +49,12 @@ class DesktopPresenter:
         provider_status: ProviderStatus,
         resources: ResourceSnapshot,
     ) -> DesktopStatusView:
-        recent = self._tasks.get("__nonexistent__")  # keep service boundary clean
-        _ = recent
+        recent = self.recent_tasks(limit=20)
         return DesktopStatusView(
             provider_status=provider_status.value,
             ram_free_mb=resources.ram_free_mb,
             vram_free_mb=resources.vram_free_mb,
-            recent_task_count=0,
+            recent_task_count=len(recent),
         )
 
     def task_view(self, task_id: str) -> TaskRecord | None:

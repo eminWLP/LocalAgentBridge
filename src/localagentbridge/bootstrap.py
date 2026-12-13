@@ -12,6 +12,7 @@ from localagentbridge.application.task_service import TaskService
 from localagentbridge.application.vault_service import VaultService
 from localagentbridge.application.workspace_service import WorkspaceService
 from localagentbridge.config.settings import AppConfig
+from localagentbridge.infrastructure.filesystem.safe_paths import validate_propose_target_path
 from localagentbridge.infrastructure.filesystem.workspace_reader import LocalWorkspaceReader
 from localagentbridge.infrastructure.monitoring.resources import collect_resource_snapshot
 from localagentbridge.infrastructure.obsidian.vault_reader import LocalObsidianVaultReader
@@ -23,16 +24,35 @@ from localagentbridge.mcp.handlers import McpToolDispatcher
 from localagentbridge.ports.model_provider import ModelProvider
 
 
+def default_data_dir() -> Path:
+    """Resolve non-roaming local data directory (ARCHITECTURE §11)."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
+    return base / "LocalAgentBridge"
+
+
 def default_db_path() -> Path:
     """Resolve non-roaming local database path (ARCHITECTURE §11)."""
     env_override = os.environ.get("LAB_DB_PATH")
     if env_override:
         return Path(env_override)
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local" / "share")))
-    return base / "LocalAgentBridge" / "lab.db"
+    return default_data_dir() / "lab.db"
+
+
+def default_staging_dir(db_path: Path | None = None) -> Path:
+    """Resolve non-roaming staging directory alongside the active database."""
+    if db_path is not None:
+        return db_path.parent / "staging"
+    return default_data_dir() / "staging"
+
+
+def default_log_file(db_path: Path | None = None) -> Path:
+    """Resolve rotating log file path."""
+    if db_path is not None:
+        return db_path.parent / "logs" / "lab.log"
+    return default_data_dir() / "logs" / "lab.log"
 
 
 def open_repository(db_path: Path | None = None) -> SqliteTaskRepository:
@@ -40,6 +60,25 @@ def open_repository(db_path: Path | None = None) -> SqliteTaskRepository:
     target = db_path or default_db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     return SqliteTaskRepository(target)
+
+
+def build_approval_service(
+    cfg: AppConfig,
+    repo: SqliteTaskRepository,
+    *,
+    db_path: Path | None = None,
+) -> ApprovalService:
+    """Instantiate ApprovalService with ADR-007 path validation and local staging."""
+    return ApprovalService(
+        default_expiry_minutes=cfg.approval_expiry_minutes,
+        repository=repo,
+        path_validator=lambda root, rel, allow_hl: validate_propose_target_path(
+            root,
+            rel,
+            allow_hardlinks=allow_hl,
+        ),
+        staging_dir=default_staging_dir(db_path),
+    )
 
 
 def build_provider(cfg: AppConfig) -> ModelProvider:
@@ -60,6 +99,7 @@ def build_mcp_dispatcher(
     repo: SqliteTaskRepository,
     *,
     provider: ModelProvider | None = None,
+    db_path: Path | None = None,
 ) -> McpToolDispatcher:
     """Wire real persistence, provider, resources, search, approvals, and Obsidian vaults."""
     ws_service = WorkspaceService(LocalWorkspaceReader())
@@ -90,10 +130,7 @@ def build_mcp_dispatcher(
         if cfg.web_search_enabled and cfg.searxng_base_url
         else SearxngClient(None)
     )
-    approvals = ApprovalService(
-        default_expiry_minutes=cfg.approval_expiry_minutes,
-        repository=repo,
-    )
+    approvals = build_approval_service(cfg, repo, db_path=db_path)
     tasks = TaskService(repository=repo, provider=active_provider)
 
     return McpToolDispatcher(

@@ -85,6 +85,17 @@ class VaultService:
         vault = self.get_vault(vault_id)
         return self._reader.search_notes(vault, query, max_results=max_results)
 
+    def read_note_text_bounded(
+        self,
+        vault_id: str,
+        relative_path: str,
+        *,
+        max_bytes: int = 65536,
+    ) -> str:
+        """Read bounded note text inside a registered vault (for internal analysis only)."""
+        vault = self.get_vault(vault_id)
+        return self._reader.read_note_bounded(vault, relative_path, max_bytes=max_bytes)
+
     def read_note_excerpt_for_host(
         self,
         vault_id: str,

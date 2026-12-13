@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from localagentbridge.application.egress_service import redact_secrets
 from localagentbridge.domain.entities import (
     GateResult,
     RoutingDecision,
@@ -238,6 +239,76 @@ class SqliteTaskRepository:
         with self._conn:
             cur = self._conn.execute("DELETE FROM tasks")
             return int(cur.rowcount)
+
+    def prune_older_than(
+        self,
+        *,
+        days: int = 90,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
+        """Delete task history and approval records older than *days* (PRD §7 D10)."""
+        cutoff = ((now or datetime.now(UTC)) - timedelta(days=days)).isoformat()
+        with self._conn:
+            t_cur = self._conn.execute("DELETE FROM tasks WHERE created_at < ?", (cutoff,))
+            a_cur = self._conn.execute("DELETE FROM approvals WHERE created_at < ?", (cutoff,))
+            return {
+                "pruned_tasks": int(t_cur.rowcount),
+                "pruned_approvals": int(a_cur.rowcount),
+            }
+
+    def export_redacted(self, output_path: Path) -> Path:
+        """Export metadata-only, secret-redacted backup JSON (exclusions/no raw diffs)."""
+        workspaces = [
+            {
+                "workspace_id": w.workspace_id,
+                "root_path": w.root_path,
+                "read_only": w.read_only,
+                "egress_mode": w.egress_mode,
+            }
+            for w in self.list_workspaces()
+        ]
+        tasks = [
+            {
+                "task_id": t.task_id,
+                "workspace_id": t.workspace_id,
+                "prompt": redact_secrets(t.prompt)[:500],
+                "status": t.status.value,
+                "category": t.decision.category.value,
+                "reason_codes": list(t.decision.reason_codes),
+                "created_at": t.created_at,
+            }
+            for t in self.list_recent(limit=1000)
+        ]
+        approvals = [
+            {
+                "task_id": a.task_id,
+                "approval_id": a.approval_id,
+                "workspace_id": a.workspace_id,
+                "patch_sha256": a.patch_sha256,
+                "status": a.status.value,
+                "created_at": a.created_at.isoformat(),
+                "expires_at": a.expires_at.isoformat(),
+                "files": [
+                    {"relative_path": f.relative_path, "risk_class": f.risk_class.value}
+                    for f in a.files
+                ],
+            }
+            for a in self.list_approvals(limit=1000)
+        ]
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(
+            json.dumps(
+                {
+                    "exported_at": datetime.now(UTC).isoformat(),
+                    "workspaces": workspaces,
+                    "tasks": tasks,
+                    "approvals": approvals,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        return output_path
 
     def save_approval(self, record: ApprovalRecord) -> None:
         files_payload = [

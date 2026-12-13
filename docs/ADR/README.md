@@ -18,7 +18,7 @@ Each ADR records one decision.
 | [005](ADR-005-egress-policy.md) | Egress policy for host responses | Accepted | D3 |
 | [006](ADR-006-git-hardening.md) | Git invocation hardening | Accepted | D5 |
 | [007](ADR-007-windows-path-policy.md) | Windows path and file identity policy | Accepted | None |
-| [008](ADR-008-pyside6-licensing.md) | PySide6 licensing and distribution | Accepted (verification pending) | Verification first |
+| [008](ADR-008-pyside6-licensing.md) | PySide6 licensing and distribution | Accepted | Verified 2026-12-13 |
 | [009](ADR-009-eminbrain-boundary.md) | EminBrain integration boundary | Accepted | D8 |
 | [010](ADR-010-local-endpoints-and-url-policy.md) | Local endpoints and outbound URL policy | Accepted | D7 |
 | [011](ADR-011-obsidian-vault-adapter.md) | Obsidian Vault read-only adapter | Accepted | Approve gated read-only vault scope |

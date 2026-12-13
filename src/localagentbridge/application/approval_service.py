@@ -1,10 +1,12 @@
-"""Patch proposal, approval state machine, and atomic apply (ADR-004 & SECURITY §4)."""
+"""Patch proposal, staging, approval state machine, and atomic apply (ADR-004 & SECURITY §4)."""
 
 from __future__ import annotations
 
 import difflib
 import hashlib
+import json
 import os
+import re
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -12,7 +14,7 @@ from pathlib import Path
 
 from localagentbridge.domain.entities import WorkspaceRecord
 from localagentbridge.domain.enums import ErrorCode, FileRiskClass
-from localagentbridge.domain.errors import LABError, PolicyViolationError
+from localagentbridge.domain.errors import LABError, PathSafetyError, PolicyViolationError
 from localagentbridge.domain.policies import classify_file_risk
 from localagentbridge.ports.approval_repository import (
     ApprovalRecord,
@@ -20,6 +22,7 @@ from localagentbridge.ports.approval_repository import (
     ApprovalStatus,
     ProposedFileChange,
 )
+from localagentbridge.ports.workspace import TargetPathValidator
 
 __all__ = [
     "ApprovalRecord",
@@ -27,8 +30,35 @@ __all__ = [
     "ApprovalStatus",
     "ProposedFileChange",
     "build_unified_diff",
+    "parse_proposed_file_blocks",
     "sha256_text",
 ]
+
+_PROPOSE_BLOCK_RE = re.compile(
+    r"<<<FILE:\s*(?P<path>[^\r\n>]+?)>>>\r?\n(?P<body>.*?)<<<END_FILE>>>",
+    re.DOTALL,
+)
+_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+        *(f"COM{s}" for s in ("¹", "²", "³")),
+        *(f"LPT{s}" for s in ("¹", "²", "³")),
+    }
+)
+
+
+def parse_proposed_file_blocks(model_output: str) -> list[tuple[str, str]]:
+    """Parse structured `<<<FILE: rel_path>>> ... <<<END_FILE>>>` blocks from model output."""
+    return [
+        (m.group("path").strip(), m.group("body"))
+        for m in _PROPOSE_BLOCK_RE.finditer(model_output)
+        if m.group("path").strip()
+    ]
 
 
 def sha256_text(text: str) -> str:
@@ -49,6 +79,49 @@ def build_unified_diff(
         tofile=f"b/{relative_path}",
     )
     return "".join(lines)
+
+
+def _fallback_validate_target(
+    workspace_root: Path,
+    relative_path: str,
+    allow_hardlinks: bool,
+) -> tuple[Path, str]:
+    """Syntax + containment fallback when no OS validator is injected."""
+    _ = allow_hardlinks
+    raw = relative_path.strip()
+    if (
+        not raw
+        or "\x00" in raw
+        or raw.startswith(("\\\\", "/", "\\"))
+        or re.match(r"^[A-Za-z]:", raw)
+    ):
+        raise PathSafetyError(ErrorCode.PATH_DENIED, f"Unsafe target path denied: {raw!r}")
+    parts = raw.replace("\\", "/").split("/")
+    for part in parts:
+        if part in {"", ".", ".."}:
+            if part == "..":
+                raise PathSafetyError(ErrorCode.PATH_DENIED, f"Traversal '..' denied: {raw!r}")
+            continue
+        if (
+            ":" in part
+            or part.endswith((" ", "."))
+            or part.split(".", 1)[0].upper() in _RESERVED_NAMES
+        ):
+            raise PathSafetyError(ErrorCode.PATH_DENIED, f"Unsafe path component: {part!r}")
+    normalized = "/".join(p for p in parts if p not in {"", "."})
+    if not normalized:
+        raise PathSafetyError(ErrorCode.PATH_DENIED, "Target path must not be empty.")
+    root_resolved = workspace_root.resolve()
+    target = (root_resolved / normalized).resolve()
+    try:
+        target.relative_to(root_resolved)
+    except ValueError as exc:
+        raise PathSafetyError(
+            ErrorCode.PATH_DENIED, f"Target escapes workspace root: {raw!r}"
+        ) from exc
+    if target.is_symlink():
+        raise PathSafetyError(ErrorCode.PATH_DENIED, f"Symlink target denied: {raw!r}")
+    return target, normalized
 
 
 class InMemoryApprovalRepository:
@@ -82,11 +155,50 @@ class ApprovalService:
         *,
         default_expiry_minutes: int = 30,
         repository: ApprovalRepository | None = None,
+        path_validator: TargetPathValidator | None = None,
+        staging_dir: Path | None = None,
     ) -> None:
         if not 5 <= default_expiry_minutes <= 60:
             raise ValueError("Approval expiry must be between 5 and 60 minutes.")
         self._default_expiry_minutes = default_expiry_minutes
         self._repo: ApprovalRepository = repository or InMemoryApprovalRepository()
+        self._validate_path: TargetPathValidator = path_validator or _fallback_validate_target
+        self._staging_dir = staging_dir
+
+    def _write_staging_artifact(self, record: ApprovalRecord) -> None:
+        if self._staging_dir is None:
+            return
+        self._staging_dir.mkdir(parents=True, exist_ok=True)
+        artifact = self._staging_dir / f"{record.task_id}.json"
+        payload = {
+            "task_id": record.task_id,
+            "approval_id": record.approval_id,
+            "workspace_id": record.workspace_id,
+            "patch_sha256": record.patch_sha256,
+            "status": record.status.value,
+            "created_at": record.created_at.isoformat(),
+            "expires_at": record.expires_at.isoformat(),
+            "unified_diff": record.unified_diff,
+        }
+        artifact.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def prune_expired_staging(
+        self,
+        *,
+        retention_days: int = 7,
+        now: datetime | None = None,
+    ) -> int:
+        """Delete staging artifacts older than *retention_days* (PRD §7 D9)."""
+        if self._staging_dir is None or not self._staging_dir.exists():
+            return 0
+        cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
+        removed = 0
+        for item in self._staging_dir.glob("*.json"):
+            mtime = datetime.fromtimestamp(item.stat().st_mtime, tz=UTC)
+            if mtime < cutoff:
+                item.unlink(missing_ok=True)
+                removed += 1
+        return removed
 
     def propose(
         self,
@@ -98,7 +210,7 @@ class ApprovalService:
         now: datetime | None = None,
         expiry_minutes: int | None = None,
     ) -> ApprovalRecord:
-        """Stage proposed changes, compute preimage/patch hashes, and reject R3 files."""
+        """Stage proposed changes, validate target paths (ADR-007), and reject R3 files."""
         current_time = now or datetime.now(UTC)
         ttl = expiry_minutes if expiry_minutes is not None else self._default_expiry_minutes
         root = Path(workspace.root_path)
@@ -107,24 +219,28 @@ class ApprovalService:
         diff_chunks: list[str] = []
 
         for rel_path, new_content in changes:
-            risk = classify_file_risk(rel_path)
+            target, canonical_rel = self._validate_path(
+                root,
+                rel_path,
+                workspace.allow_hardlinks,
+            )
+            risk = classify_file_risk(canonical_rel)
             if risk == FileRiskClass.R3:
                 raise PolicyViolationError(
                     ErrorCode.PERMISSION_DENIED,
-                    f"R3 file {rel_path!r} is forbidden and rejected at proposal generation.",
+                    f"R3 file {canonical_rel!r} is forbidden and rejected at proposal generation.",
                 )
-            target = root / rel_path
             original = target.read_text(encoding="utf-8") if target.exists() else ""
             preimage = sha256_text(original)
             staged_files.append(
                 ProposedFileChange(
-                    relative_path=rel_path,
+                    relative_path=canonical_rel,
                     risk_class=risk,
                     preimage_sha256=preimage,
                     proposed_content=new_content,
                 )
             )
-            diff_chunks.append(build_unified_diff(rel_path, original, new_content))
+            diff_chunks.append(build_unified_diff(canonical_rel, original, new_content))
 
         unified_diff = "".join(diff_chunks)
         patch_hash = sha256_text(unified_diff)
@@ -148,6 +264,7 @@ class ApprovalService:
             expires_at=current_time + timedelta(minutes=ttl),
         )
         self._repo.save_approval(record)
+        self._write_staging_artifact(record)
         return record
 
     def get(self, task_id: str) -> ApprovalRecord:
@@ -200,12 +317,14 @@ class ApprovalService:
             approved_at=current_time,
         )
         self._repo.save_approval(approved)
+        self._write_staging_artifact(approved)
         return approved
 
     def reject(self, task_id: str) -> ApprovalRecord:
         rec = self.get(task_id)
         rejected = replace(rec, status=ApprovalStatus.REJECTED)
         self._repo.save_approval(rejected)
+        self._write_staging_artifact(rejected)
         return rejected
 
     def apply_approved(
@@ -215,7 +334,7 @@ class ApprovalService:
         workspace: WorkspaceRecord,
         now: datetime | None = None,
     ) -> tuple[ApprovalRecord, list[Path]]:
-        """Verify approval, nonce, patch hash, and preimages; then write atomically with backup."""
+        """Verify approval, paths (ADR-007), nonce, patch hash, and preimages; apply atomically."""
         current_time = now or datetime.now(UTC)
         rec = self.get(task_id)
 
@@ -243,8 +362,19 @@ class ApprovalService:
             )
 
         root = Path(workspace.root_path)
+        validated_targets: list[tuple[Path, ProposedFileChange]] = []
         for item in rec.files:
-            target = root / item.relative_path
+            target, canonical_rel = self._validate_path(
+                root,
+                item.relative_path,
+                workspace.allow_hardlinks,
+            )
+            if classify_file_risk(canonical_rel) == FileRiskClass.R3:
+                self._repo.save_approval(replace(rec, status=ApprovalStatus.INVALIDATED))
+                raise PolicyViolationError(
+                    ErrorCode.PERMISSION_DENIED,
+                    f"R3 file {canonical_rel!r} cannot be applied.",
+                )
             current_text = target.read_text(encoding="utf-8") if target.exists() else ""
             if sha256_text(current_text) != item.preimage_sha256:
                 self._repo.save_approval(replace(rec, status=ApprovalStatus.INVALIDATED))
@@ -252,10 +382,10 @@ class ApprovalService:
                     ErrorCode.PERMISSION_DENIED,
                     f"Preimage changed on disk for {item.relative_path!r}; new approval required.",
                 )
+            validated_targets.append((target, item))
 
         backups: list[Path] = []
-        for item in rec.files:
-            target = root / item.relative_path
+        for target, item in validated_targets:
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists():
                 backup_path = target.with_suffix(target.suffix + ".bak")
@@ -268,4 +398,5 @@ class ApprovalService:
         self._repo.mark_nonce_used(rec.nonce)
         consumed = replace(rec, status=ApprovalStatus.CONSUMED, consumed_at=current_time)
         self._repo.save_approval(consumed)
+        self._write_staging_artifact(consumed)
         return consumed, backups

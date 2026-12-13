@@ -108,11 +108,54 @@ def _ensure_no_reparse_points(root: Path, target: Path) -> None:
     current = root
     for part in rel.parts:
         current = current / part
-        if current.exists() and is_reparse_point(current):
+        if is_reparse_point(current):
             raise PathSafetyError(
                 ErrorCode.PATH_DENIED,
                 f"Reparse point/symlink in path component denied: {current}",
             )
+
+
+def validate_propose_target_path(
+    workspace_root: Path,
+    relative_path: str,
+    *,
+    allow_hardlinks: bool = False,
+    extra_exclusions: tuple[str, ...] = (),
+) -> tuple[Path, str]:
+    """Validate a propose/apply target (may be new or existing) under ADR-007."""
+    rel_clean = validate_relative_path_syntax(relative_path)
+    canonical_root = get_canonical_long_path(workspace_root)
+    candidate = get_canonical_long_path(canonical_root / rel_clean)
+
+    if not _is_within_root(candidate, canonical_root):
+        raise PathSafetyError(
+            ErrorCode.PATH_DENIED,
+            f"Resolved path escapes workspace root: {relative_path!r}",
+        )
+
+    canonical_rel = candidate.relative_to(canonical_root).as_posix()
+    if is_excluded_relative_path(canonical_rel, extra_patterns=extra_exclusions):
+        raise PathSafetyError(
+            ErrorCode.EXCLUSION_DENIED,
+            f"Path matches security exclusion rule: {canonical_rel!r}",
+        )
+
+    _ensure_no_reparse_points(canonical_root, candidate)
+
+    if candidate.exists():
+        if not candidate.is_file():
+            raise PathSafetyError(
+                ErrorCode.PATH_DENIED,
+                f"Target path exists and is not a regular file: {canonical_rel!r}",
+            )
+        identity = get_file_identity(candidate)
+        if not allow_hardlinks and identity.link_count > 1:
+            raise PathSafetyError(
+                ErrorCode.PATH_DENIED,
+                f"Hard-link count {identity.link_count} > 1 denied for {canonical_rel!r}",
+            )
+
+    return candidate, canonical_rel
 
 
 def resolve_safe_workspace_file(

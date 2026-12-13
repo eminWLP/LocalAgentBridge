@@ -15,15 +15,21 @@ DEFAULT_EXCERPT_CAP_BYTES = 4096
 _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"),
     re.compile(r"(?i)(api[_-]?key|token|secret|password)\s*[:=]\s*['\"]?[^\s'\";,]{4,}"),
+    re.compile(r"(?i)authorization\s*:\s*(?:bearer|basic)\s+[^\s'\";,]+"),
+    re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{8,}"),
+    re.compile(r"(https?://)([^:\s/@]+:[^@\s/@]+@)"),
     re.compile(r"\b(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{16,})\b"),
 )
 
 
 def redact_secrets(text: str) -> str:
-    """Scrub common secret/token patterns from host-bound text."""
+    """Scrub common secret/token/credential patterns from host-bound text."""
     redacted = text
     for pattern in _SECRET_PATTERNS:
-        redacted = pattern.sub("[REDACTED]", redacted)
+        if pattern.groups == 2 and "https?://" in pattern.pattern:
+            redacted = pattern.sub(r"\1[REDACTED]@", redacted)
+        else:
+            redacted = pattern.sub("[REDACTED]", redacted)
     return redacted
 
 
