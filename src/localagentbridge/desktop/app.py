@@ -9,95 +9,12 @@ from typing import Any, cast
 
 from localagentbridge import __version__
 from localagentbridge.config.settings import default_config_path
+from localagentbridge.desktop.diff_highlighter import attach_diff_highlighter
 from localagentbridge.desktop.presenter import DesktopPresenter, DesktopTargetItem
+from localagentbridge.desktop.theme import APP_STYLESHEET, create_lab_icon
+from localagentbridge.desktop.workers import TaskRunController
+from localagentbridge.domain.enums import TaskCategory
 from localagentbridge.domain.errors import LABError
-
-_APP_STYLESHEET = """
-QMainWindow, QWidget {
-    background-color: #0f172a;
-    color: #e2e8f0;
-    font-family: "Segoe UI", sans-serif;
-    font-size: 13px;
-}
-#Sidebar {
-    background-color: #111c33;
-    border-right: 1px solid #1e293b;
-}
-#AppTitle {
-    font-size: 15px;
-    font-weight: 700;
-    color: #f8fafc;
-}
-#AppSubTitle {
-    font-size: 11px;
-    color: #94a3b8;
-}
-QListWidget#NavList {
-    background: transparent;
-    border: none;
-    outline: none;
-}
-QListWidget#NavList::item {
-    padding: 10px 14px;
-    border-radius: 6px;
-    margin: 2px 8px;
-    color: #cbd5e1;
-}
-QListWidget#NavList::item:selected {
-    background-color: #1d4ed8;
-    color: #ffffff;
-    font-weight: 600;
-}
-QListWidget#NavList::item:hover:!selected {
-    background-color: #1e293b;
-}
-QFrame.Card {
-    background-color: #1e293b;
-    border: 1px solid #334155;
-    border-radius: 8px;
-}
-QLabel.CardTitle {
-    font-size: 11px;
-    font-weight: 600;
-    color: #94a3b8;
-    text-transform: uppercase;
-}
-QLabel.CardValue {
-    font-size: 18px;
-    font-weight: 700;
-    color: #f8fafc;
-}
-QLineEdit, QTextEdit, QComboBox, QListWidget {
-    background-color: #0b1220;
-    border: 1px solid #334155;
-    border-radius: 6px;
-    padding: 6px 8px;
-    color: #f1f5f9;
-}
-QPushButton {
-    background-color: #2563eb;
-    color: #ffffff;
-    border: none;
-    border-radius: 6px;
-    padding: 7px 14px;
-    font-weight: 600;
-}
-QPushButton:hover {
-    background-color: #1d4ed8;
-}
-QPushButton.Secondary {
-    background-color: #334155;
-    color: #f1f5f9;
-}
-QPushButton.Danger {
-    background-color: #b91c1c;
-    color: #ffffff;
-}
-QPushButton.Success {
-    background-color: #15803d;
-    color: #ffffff;
-}
-"""
 
 
 def _require_qt() -> Any:
@@ -118,10 +35,21 @@ def create_desktop_window(
     """Construct the main LocalAgentBridge QMainWindow without entering app.exec()."""
     QtCore, QtWidgets = _require_qt()
 
-    window = QtWidgets.QMainWindow()
+    class _LabWindow(QtWidgets.QMainWindow):  # type: ignore[name-defined, misc]
+        def __init__(self, controller: TaskRunController) -> None:
+            super().__init__()
+            self._controller = controller
+
+        def closeEvent(self, event: Any) -> None:  # noqa: N802
+            self._controller.shutdown()
+            super().closeEvent(event)
+
+    controller = TaskRunController()
+    window = _LabWindow(controller)
     window.setWindowTitle(f"LocalAgentBridge v{__version__}")
-    window.resize(1080, 700)
-    window.setStyleSheet(_APP_STYLESHEET)
+    window.setWindowIcon(create_lab_icon())
+    window.resize(1120, 720)
+    window.setStyleSheet(APP_STYLESHEET)
 
     root = QtWidgets.QWidget()
     root_layout = QtWidgets.QHBoxLayout(root)
@@ -194,19 +122,26 @@ def create_desktop_window(
         status_cards[key] = lbl_v
     st_layout.addLayout(cards_row)
 
+    cli_commands = (
+        "lab workspace register projem C:\\yol\\proje\n"
+        "lab vault register notlarim C:\\yol\\obsidian-vault\n"
+        "lab vault index notlarim\n"
+        "lab models pull qwen3:8b"
+    )
     cli_hint = QtWidgets.QTextEdit()
     cli_hint.setReadOnly(True)
     cli_hint.setFixedHeight(170)
     cli_hint.setPlainText(
         "Güvenlik kuralı gereği klasör ve Obsidian Vault kaydı CLI üzerinden yapılır:\n\n"
-        "  lab workspace register projem C:\\yol\\proje\n"
-        "  lab vault register notlarim C:\\yol\\obsidian-vault\n"
-        "  lab models pull qwen3:8b\n\n"
+        f"{cli_commands}\n\n"
         f"Varsayılan egress politikası: {presenter.config.egress_mode} | "
         f"Salt-okunur: {presenter.config.workspace_read_only}"
     )
+    copy_cli_btn = QtWidgets.QPushButton("CLI Komutlarını Kopyala")
+    copy_cli_btn.setProperty("class", "Secondary")
     st_layout.addWidget(QtWidgets.QLabel("Hızlı CLI Komutları & Güvenlik Özeti"))
     st_layout.addWidget(cli_hint)
+    st_layout.addWidget(copy_cli_btn, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
     st_layout.addStretch()
     stack.addWidget(page_status)
 
@@ -218,9 +153,17 @@ def create_desktop_window(
 
     target_row = QtWidgets.QHBoxLayout()
     target_combo = QtWidgets.QComboBox()
-    inspect_btn = QtWidgets.QPushButton("Dosyaları / Notları Listele")
+    model_combo = QtWidgets.QComboBox()
+    category_combo = QtWidgets.QComboBox()
+    category_combo.addItem("Soru / Analiz (LOCAL_READ_ONLY)", TaskCategory.LOCAL_READ_ONLY.value)
+    category_combo.addItem(
+        "Yama Önerisi (LOCAL_PROPOSE_CHANGE)", TaskCategory.LOCAL_PROPOSE_CHANGE.value
+    )
+    inspect_btn = QtWidgets.QPushButton("Listele")
     inspect_btn.setProperty("class", "Secondary")
-    target_row.addWidget(target_combo, 1)
+    target_row.addWidget(target_combo, 2)
+    target_row.addWidget(model_combo, 1)
+    target_row.addWidget(category_combo, 1)
     target_row.addWidget(inspect_btn)
     ai_layout.addLayout(target_row)
 
@@ -229,11 +172,22 @@ def create_desktop_window(
     right_col = QtWidgets.QVBoxLayout()
     prompt_input = QtWidgets.QLineEdit()
     prompt_input.setPlaceholderText("Yerel modele veya Obsidian notlarına sorunuzu yazın...")
+    run_row = QtWidgets.QHBoxLayout()
     run_btn = QtWidgets.QPushButton("Yerel Modelde Çalıştır")
+    cancel_btn = QtWidgets.QPushButton("İptal")
+    cancel_btn.setProperty("class", "Danger")
+    cancel_btn.setEnabled(False)
+    ai_state_lbl = QtWidgets.QLabel("Hazır")
+    ai_state_lbl.setStyleSheet("color: #94a3b8;")
+    run_row.addWidget(run_btn)
+    run_row.addWidget(cancel_btn)
+    run_row.addWidget(ai_state_lbl)
+    run_row.addStretch()
+
     ai_output = QtWidgets.QTextEdit()
     ai_output.setReadOnly(True)
     right_col.addWidget(prompt_input)
-    right_col.addWidget(run_btn)
+    right_col.addLayout(run_row)
     right_col.addWidget(ai_output, 1)
 
     split.addWidget(files_list, 1)
@@ -271,6 +225,7 @@ def create_desktop_window(
     diff_view.setStyleSheet(
         'font-family: "Cascadia Mono", Consolas, monospace; background-color: #0b1220;'
     )
+    diff_highlighter = attach_diff_highlighter(diff_view.document())
     ap_btns = QtWidgets.QHBoxLayout()
     approve_btn = QtWidgets.QPushButton("Onayla (Approve)")
     approve_btn.setProperty("class", "Success")
@@ -290,6 +245,18 @@ def create_desktop_window(
     set_layout = QtWidgets.QVBoxLayout(page_settings)
     set_layout.setContentsMargins(24, 24, 24, 24)
     set_layout.addWidget(QtWidgets.QLabel("Yapılandırma ve Antigravity / Codex MCP Bağlantısı"))
+    mcp_snippet = json.dumps(
+        {
+            "mcpServers": {
+                "localagentbridge": {
+                    "command": "lab",
+                    "args": ["mcp-serve"],
+                }
+            }
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
     cfg_box = QtWidgets.QTextEdit()
     cfg_box.setReadOnly(True)
     cfg_box.setPlainText(
@@ -307,14 +274,24 @@ def create_desktop_window(
             indent=2,
             ensure_ascii=False,
         )
+        + f"\n\n--- Antigravity mcp_config.json ---\n{mcp_snippet}"
     )
+    copy_mcp_btn = QtWidgets.QPushButton("MCP Config Kopyala")
+    copy_mcp_btn.setProperty("class", "Secondary")
     set_layout.addWidget(cfg_box)
+    set_layout.addWidget(copy_mcp_btn, alignment=QtCore.Qt.AlignmentFlag.AlignLeft)
     stack.addWidget(page_settings)
 
     # State holders
     targets_cache: list[DesktopTargetItem] = []
     tasks_cache: list[Any] = []
     proposals_cache: list[Any] = []
+
+    def _copy_text(text: str, label: Any) -> None:
+        cb = QtWidgets.QApplication.clipboard()
+        if cb is not None:
+            cb.setText(text)
+            label.setText("Panoya kopyalandı")
 
     def _ask_phrase(title: str, label: str) -> tuple[str, bool]:
         if prompt_fn is not None:
@@ -335,6 +312,9 @@ def create_desktop_window(
         targets_cache.extend(presenter.list_targets())
         for item in targets_cache:
             target_combo.addItem(f"[{item.kind}] {item.target_id} — {item.record.root_path}")
+        model_combo.clear()
+        for model_id in presenter.list_models():
+            model_combo.addItem(model_id)
 
     def _on_inspect_target() -> None:
         idx = target_combo.currentIndex()
@@ -358,18 +338,55 @@ def create_desktop_window(
                 "Kayıtlı workspace/vault yok. Önce CLI ile `lab workspace register` çalıştırın."
             )
             return
+        if controller.is_running:
+            return
+
         t = targets_cache[idx]
-        rec = presenter.run_local_task(target_id=t.target_id, kind=t.kind, prompt=prompt)
-        body = rec.result_text or rec.error_detail or "(Yerel model çalıştırılmadı)"
-        ai_output.setPlainText(
-            f"Görev ID: {rec.task_id}\n"
-            f"Durum: {rec.status.value}\n"
-            f"Kategori: {rec.decision.category.value}\n"
-            f"Gerekçe: {', '.join(rec.decision.reason_codes)}\n\n"
-            f"{body}"
+        selected_model = model_combo.currentText() or None
+        cat_val = str(category_combo.currentData() or TaskCategory.LOCAL_READ_ONLY.value)
+        cat_hint = TaskCategory(cat_val)
+
+        run_btn.setEnabled(False)
+        cancel_btn.setEnabled(True)
+        ai_state_lbl.setText("Yerel model çalışıyor...")
+
+        def _work(cancel_ev: Any) -> Any:
+            return presenter.run_local_task(
+                target_id=t.target_id,
+                kind=t.kind,
+                prompt=prompt,
+                model=selected_model,
+                category_hint=cat_hint,
+                cancel_event=cancel_ev,
+            )
+
+        def _on_result(rec: Any) -> None:
+            body = rec.result_text or rec.error_detail or "(Yerel model çalıştırılmadı)"
+            ai_output.setPlainText(
+                f"Görev ID: {rec.task_id}\n"
+                f"Durum: {rec.status.value}\n"
+                f"Kategori: {rec.decision.category.value}\n"
+                f"Gerekçe: {', '.join(rec.decision.reason_codes)}\n\n"
+                f"{body}"
+            )
+            _refresh_tasks()
+            _refresh_proposals()
+            _refresh_status()
+
+        def _on_error(err_msg: str) -> None:
+            ai_output.setPlainText(f"Çalıştırma hatası: {err_msg}")
+
+        def _on_finished() -> None:
+            run_btn.setEnabled(True)
+            cancel_btn.setEnabled(False)
+            ai_state_lbl.setText("Hazır")
+
+        controller.start(
+            _work,
+            on_result=_on_result,
+            on_error=_on_error,
+            on_finished=_on_finished,
         )
-        _refresh_tasks()
-        _refresh_status()
 
     def _refresh_tasks() -> None:
         tasks_cache.clear()
@@ -460,8 +477,11 @@ def create_desktop_window(
 
     nav.currentRowChanged.connect(stack.setCurrentIndex)
     refresh_btn.clicked.connect(_refresh_status)
+    copy_cli_btn.clicked.connect(lambda: _copy_text(cli_commands, ai_state_lbl))
+    copy_mcp_btn.clicked.connect(lambda: _copy_text(mcp_snippet, ai_state_lbl))
     inspect_btn.clicked.connect(_on_inspect_target)
     run_btn.clicked.connect(_on_run_ai)
+    cancel_btn.clicked.connect(controller.cancel)
     search_btn.clicked.connect(_refresh_tasks)
     task_list.currentRowChanged.connect(_on_task_selected)
     prop_list.currentRowChanged.connect(_on_proposal_selected)
@@ -480,18 +500,26 @@ def create_desktop_window(
         "nav": nav,
         "stack": stack,
         "target_combo": target_combo,
+        "model_combo": model_combo,
+        "category_combo": category_combo,
         "files_list": files_list,
         "prompt_input": prompt_input,
         "run_btn": run_btn,
+        "cancel_btn": cancel_btn,
+        "ai_state_lbl": ai_state_lbl,
         "ai_output": ai_output,
         "search_box": search_box,
         "search_btn": search_btn,
         "task_list": task_list,
         "prop_list": prop_list,
         "diff_view": diff_view,
+        "diff_highlighter": diff_highlighter,
         "approve_btn": approve_btn,
         "reject_btn": reject_btn,
         "apply_btn": apply_btn,
+        "copy_cli_btn": copy_cli_btn,
+        "copy_mcp_btn": copy_mcp_btn,
+        "controller": controller,
     }
     return window
 

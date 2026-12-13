@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
+from threading import Event
 
 from localagentbridge.application.routing import RoutingRequest, route_task
 from localagentbridge.domain.entities import (
@@ -102,6 +103,7 @@ class TaskService:
         risk_class: RiskLevel = RiskLevel.LOW,
         context_text: str | None = None,
         max_tokens: int = 512,
+        cancel_event: Event | None = None,
     ) -> TaskRecord:
         """Route and synchronously run bounded local inference when gates pass."""
         task = self.submit(
@@ -142,6 +144,7 @@ class TaskService:
             chat_result = self._provider.chat(
                 messages,
                 ChatOptions(model=task.decision.selected_model, max_tokens=max_tokens),
+                cancel_event=cancel_event,
             )
             completed = replace(
                 running,

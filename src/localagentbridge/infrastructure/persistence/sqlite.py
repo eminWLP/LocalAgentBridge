@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -100,12 +101,15 @@ class SqliteTaskRepository:
 
     def __init__(self, db_path: Path | str) -> None:
         self._db_path = str(db_path)
-        self._conn = sqlite3.connect(self._db_path)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._migrate()
 
     def _migrate(self) -> None:
-        with self._conn:
+        with self._lock, self._conn:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(_SCHEMA_SQL)
             existing_cols = {
                 str(r["name"]) for r in self._conn.execute("PRAGMA table_info(tasks)").fetchall()
@@ -121,7 +125,7 @@ class SqliteTaskRepository:
                 )
 
     def save_workspace(self, workspace: WorkspaceRecord, *, kind: str = "workspace") -> None:
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO workspaces(
@@ -188,7 +192,7 @@ class SqliteTaskRepository:
             "context_budget_tokens": task.decision.context_budget_tokens,
             "risk_class": task.decision.risk_class.value,
         }
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO tasks(
@@ -215,31 +219,34 @@ class SqliteTaskRepository:
             )
 
     def get(self, task_id: str) -> TaskRecord | None:
-        row = self._conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
-        return _row_to_task(row) if row is not None else None
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,)).fetchone()
+            return _row_to_task(row) if row is not None else None
 
     def list_recent(self, limit: int = 20) -> list[TaskRecord]:
-        rows = self._conn.execute(
-            "SELECT * FROM tasks ORDER BY rowid DESC LIMIT ?", (limit,)
-        ).fetchall()
-        return [_row_to_task(r) for r in rows]
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM tasks ORDER BY rowid DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [_row_to_task(r) for r in rows]
 
     def search_fts(self, query: str, *, limit: int = 20) -> list[TaskRecord]:
         formatted = _format_fts5_query(query)
         if not formatted:
             return []
-        rows = self._conn.execute(
-            """
-            SELECT t.*
-            FROM tasks t
-            JOIN tasks_fts f ON t.rowid = f.rowid
-            WHERE tasks_fts MATCH ?
-            ORDER BY t.rowid DESC
-            LIMIT ?
-            """,
-            (formatted, limit),
-        ).fetchall()
-        return [_row_to_task(r) for r in rows]
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT t.*
+                FROM tasks t
+                JOIN tasks_fts f ON t.rowid = f.rowid
+                WHERE tasks_fts MATCH ?
+                ORDER BY t.rowid DESC
+                LIMIT ?
+                """,
+                (formatted, limit),
+            ).fetchall()
+            return [_row_to_task(r) for r in rows]
 
     def clear_history(self) -> int:
         with self._conn:
@@ -326,7 +333,7 @@ class SqliteTaskRepository:
             }
             for f in record.files
         ]
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT INTO approvals(
@@ -375,7 +382,7 @@ class SqliteTaskRepository:
         return row is not None
 
     def mark_nonce_used(self, nonce: str) -> None:
-        with self._conn:
+        with self._lock, self._conn:
             self._conn.execute("INSERT OR IGNORE INTO used_nonces(nonce) VALUES (?)", (nonce,))
 
     def close(self) -> None:

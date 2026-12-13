@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 from localagentbridge.domain.obsidian import VaultNoteMetadata
@@ -51,9 +52,12 @@ class ObsidianVaultIndex:
     """Bounded SQLite FTS5 index for non-excluded Markdown notes."""
 
     def __init__(self, db_path: Path | str) -> None:
-        self._conn = sqlite3.connect(str(db_path))
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
-        with self._conn:
+        with self._lock, self._conn:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(_VAULT_INDEX_SQL)
 
     def index_notes(

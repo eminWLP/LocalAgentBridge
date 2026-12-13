@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -100,6 +102,27 @@ class McpToolDispatcher:
 
     def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """Validate and dispatch a canonical MCP tool call."""
+        started = time.monotonic()
+        status = "ok"
+        egress_mode = "metadata"
+        try:
+            response = self._dispatch_tool(name, arguments)
+            egress_mode = str(response.get("egress_mode", "metadata"))
+            return response
+        except Exception:
+            status = "error"
+            raise
+        finally:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            logging.getLogger("localagentbridge.audit").info(
+                "mcp.tool=%s status=%s egress_mode=%s duration_ms=%d",
+                name,
+                status,
+                egress_mode,
+                elapsed_ms,
+            )
+
+    def _dispatch_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         args = validate_tool_arguments(name, arguments)
 
         if name == "lab_system_status":

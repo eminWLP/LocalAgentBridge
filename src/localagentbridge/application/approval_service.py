@@ -5,6 +5,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 import json
+import logging
 import os
 import re
 import uuid
@@ -33,6 +34,8 @@ __all__ = [
     "parse_proposed_file_blocks",
     "sha256_text",
 ]
+
+_AUDIT_LOGGER = logging.getLogger("localagentbridge.audit")
 
 _PROPOSE_BLOCK_RE = re.compile(
     r"<<<FILE:\s*(?P<path>[^\r\n>]+?)>>>\r?\n(?P<body>.*?)<<<END_FILE>>>",
@@ -265,6 +268,13 @@ class ApprovalService:
         )
         self._repo.save_approval(record)
         self._write_staging_artifact(record)
+        _AUDIT_LOGGER.info(
+            "approval.propose task_id=%s workspace_id=%s files=%d patch_sha256=%s",
+            record.task_id,
+            record.workspace_id,
+            len(record.files),
+            record.patch_sha256[:12],
+        )
         return record
 
     def get(self, task_id: str) -> ApprovalRecord:
@@ -318,6 +328,11 @@ class ApprovalService:
         )
         self._repo.save_approval(approved)
         self._write_staging_artifact(approved)
+        _AUDIT_LOGGER.info(
+            "approval.approve task_id=%s patch_sha256=%s",
+            approved.task_id,
+            approved.patch_sha256[:12],
+        )
         return approved
 
     def reject(self, task_id: str) -> ApprovalRecord:
@@ -325,6 +340,7 @@ class ApprovalService:
         rejected = replace(rec, status=ApprovalStatus.REJECTED)
         self._repo.save_approval(rejected)
         self._write_staging_artifact(rejected)
+        _AUDIT_LOGGER.info("approval.reject task_id=%s", rejected.task_id)
         return rejected
 
     def apply_approved(
@@ -399,4 +415,10 @@ class ApprovalService:
         consumed = replace(rec, status=ApprovalStatus.CONSUMED, consumed_at=current_time)
         self._repo.save_approval(consumed)
         self._write_staging_artifact(consumed)
+        _AUDIT_LOGGER.info(
+            "approval.apply task_id=%s files=%d backups=%d",
+            consumed.task_id,
+            len(validated_targets),
+            len(backups),
+        )
         return consumed, backups

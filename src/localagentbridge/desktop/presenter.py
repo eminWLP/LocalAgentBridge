@@ -5,8 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 
-from localagentbridge.application.approval_service import ApprovalRecord, ApprovalService
+from localagentbridge.application.approval_service import (
+    ApprovalRecord,
+    ApprovalService,
+    parse_proposed_file_blocks,
+)
 from localagentbridge.application.task_service import TaskService
 from localagentbridge.application.vault_service import VaultService
 from localagentbridge.application.workspace_service import WorkspaceService
@@ -18,6 +23,7 @@ from localagentbridge.domain.entities import (
     WorkspaceRecord,
 )
 from localagentbridge.domain.enums import ProviderKind, ProviderStatus, TaskCategory
+from localagentbridge.domain.errors import LABError, ProviderError
 from localagentbridge.ports.model_provider import ModelProvider
 from localagentbridge.ports.task_repository import TaskRepository
 
@@ -86,6 +92,17 @@ class DesktopPresenter:
             )
         return self._provider.health()
 
+    def list_models(self) -> list[str]:
+        """Return available model IDs, falling back to configured default."""
+        fallback = self._config.default_model or "qwen3:8b"
+        if self._provider is None:
+            return [fallback]
+        try:
+            models = [m.model_id for m in self._provider.list_models()]
+            return models or [fallback]
+        except ProviderError:
+            return [fallback]
+
     def list_targets(self) -> list[DesktopTargetItem]:
         items: list[DesktopTargetItem] = []
         if self._ws is not None:
@@ -115,6 +132,7 @@ class DesktopPresenter:
         prompt: str,
         model: str | None = None,
         category_hint: TaskCategory = TaskCategory.LOCAL_READ_ONLY,
+        cancel_event: Event | None = None,
     ) -> TaskRecord:
         target_record: WorkspaceRecord | None = None
         context_text: str | None = None
@@ -131,7 +149,7 @@ class DesktopPresenter:
         health = self.probe_health()
         resources = self._resource_collector()
         selected_model = model or self._config.default_model or "qwen3:8b"
-        return self._tasks.execute_task(
+        task = self._tasks.execute_task(
             workspace=target_record,
             prompt=prompt,
             provider_health=health,
@@ -139,7 +157,26 @@ class DesktopPresenter:
             resources=resources,
             category_hint=category_hint,
             context_text=context_text,
+            cancel_event=cancel_event,
         )
+        if (
+            task.decision.category == TaskCategory.LOCAL_PROPOSE_CHANGE
+            and task.result_text
+            and target_record is not None
+            and kind != "obsidian"
+        ):
+            changes = parse_proposed_file_blocks(task.result_text)
+            if changes:
+                try:
+                    self._approvals.propose(
+                        task_id=task.task_id,
+                        workspace=target_record,
+                        changes=changes,
+                        operator_session_id="desktop-ui",
+                    )
+                except LABError:
+                    pass
+        return task
 
     def recent_tasks(self, limit: int = 30) -> list[TaskRecord]:
         if self._repo is None:

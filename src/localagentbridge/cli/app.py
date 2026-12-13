@@ -15,6 +15,7 @@ from localagentbridge.bootstrap import (
     build_approval_service,
     build_mcp_dispatcher,
     build_provider,
+    default_db_path,
     default_log_file,
     main_desktop,
     open_repository,
@@ -26,6 +27,7 @@ from localagentbridge.domain.errors import LABError
 from localagentbridge.infrastructure.filesystem.workspace_reader import LocalWorkspaceReader
 from localagentbridge.infrastructure.logging.setup import configure_logging
 from localagentbridge.infrastructure.monitoring.resources import collect_resource_snapshot
+from localagentbridge.infrastructure.obsidian.vault_index import ObsidianVaultIndex
 from localagentbridge.infrastructure.obsidian.vault_reader import LocalObsidianVaultReader
 from localagentbridge.infrastructure.providers.ollama_cli import pull_ollama_model_cli
 from localagentbridge.mcp.server import McpStdioServer
@@ -94,9 +96,15 @@ def build_parser() -> argparse.ArgumentParser:
     v_reg.add_argument("--egress", choices=("metadata", "summary", "excerpts"), default="metadata")
     v_insp = vault_sub.add_parser("inspect", help="Inspect Obsidian Vault note metadata.")
     v_insp.add_argument("vault_id")
+    v_index = vault_sub.add_parser("index", help="Index vault notes into SQLite FTS5.")
+    v_index.add_argument("vault_id")
     v_search = vault_sub.add_parser("search", help="Search notes inside a registered vault.")
     v_search.add_argument("vault_id")
     v_search.add_argument("query")
+
+    cfg_parser = sub.add_parser("config", help="Validate and inspect configuration.")
+    cfg_sub = cfg_parser.add_subparsers(dest="config_action")
+    cfg_sub.add_parser("validate", help="Validate config.toml and print sanitized settings.")
 
     review_cmd = sub.add_parser("review", help="Review a staged change proposal (ADR-004).")
     review_cmd.add_argument("task_id")
@@ -155,6 +163,24 @@ def main(
 
     if args.command == "vault":
         return _handle_vault(args)
+
+    if args.command == "config":
+        print(
+            json.dumps(
+                {
+                    "valid": True,
+                    "provider": cfg.provider,
+                    "ollama_base_url": cfg.ollama_base_url,
+                    "egress_mode": cfg.egress_mode,
+                    "allow_non_loopback": cfg.allow_non_loopback,
+                    "retention_staging_days": cfg.retention_staging_days,
+                    "retention_history_days": cfg.retention_history_days,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
 
     if args.command in {"review", "approve", "reject", "apply"}:
         return _handle_approval(args, cfg, input_fn=input_fn)
@@ -404,8 +430,32 @@ def _handle_vault(args: argparse.Namespace) -> int:
             )
             return 0
 
+        if action == "index":
+            vault_rec = vault_svc.get_vault(str(args.vault_id))
+            inv = vault_svc.inspect_vault(vault_rec.workspace_id)
+            reader = LocalObsidianVaultReader()
+            pairs = [
+                (note, reader.read_note_bounded(vault_rec, note.relative_path))
+                for note in inv.notes
+            ]
+            idx_path = args.db_path or default_db_path()
+            idx = ObsidianVaultIndex(idx_path)
+            try:
+                count = idx.index_notes(vault_rec.workspace_id, pairs)
+            finally:
+                idx.close()
+            print(json.dumps({"indexed_vault": vault_rec.workspace_id, "notes_indexed": count}))
+            return 0
+
         if action == "search":
-            hits = vault_svc.search_vault(str(args.vault_id), str(args.query))
+            idx_path = args.db_path or default_db_path()
+            idx = ObsidianVaultIndex(idx_path)
+            try:
+                hits = idx.search(str(args.vault_id), str(args.query))
+            finally:
+                idx.close()
+            if not hits:
+                hits = vault_svc.search_vault(str(args.vault_id), str(args.query))
             print(
                 json.dumps(
                     {
@@ -416,6 +466,7 @@ def _handle_vault(args: argparse.Namespace) -> int:
                         ],
                     },
                     indent=2,
+                    ensure_ascii=False,
                 )
             )
             return 0
