@@ -120,6 +120,23 @@ def build_parser() -> argparse.ArgumentParser:
     tools_list = tools_sub.add_parser("list", help="List registered tools grouped by category.")
     tools_list.add_argument("--category", default=None, help="Optional tool category filter.")
 
+    host_parser = sub.add_parser("host", help="Configure Antigravity and Codex MCP hosts.")
+    host_sub = host_parser.add_subparsers(dest="host_action")
+    host_sub.add_parser("status", help="Inspect Antigravity and Codex registration status.")
+    host_inst = host_sub.add_parser(
+        "install", help="Register LocalAgentBridge in Antigravity and Codex."
+    )
+    host_inst.add_argument("--target", choices=("all", "antigravity", "codex"), default="all")
+    host_inst.add_argument(
+        "--no-skill",
+        action="store_true",
+        help="Skip installing the Antigravity efficiency SKILL.md.",
+    )
+    host_uninst = host_sub.add_parser(
+        "uninstall", help="Remove LocalAgentBridge from Antigravity and Codex."
+    )
+    host_uninst.add_argument("--target", choices=("all", "antigravity", "codex"), default="all")
+
     review_cmd = sub.add_parser("review", help="Review a staged change proposal (ADR-004).")
     review_cmd.add_argument("task_id")
 
@@ -177,6 +194,9 @@ def main(
 
     if args.command == "vault":
         return _handle_vault(args, cfg)
+
+    if args.command == "host":
+        return _handle_host(args)
 
     if args.command == "tools":
         from localagentbridge.tools.categories import build_default_tool_registry
@@ -243,6 +263,39 @@ def main(
 
     if args.command == "desktop":
         return main_desktop(config_path=args.config, db_path=args.db_path)
+
+    return 0
+
+
+def _handle_host(args: argparse.Namespace) -> int:
+    from localagentbridge.infrastructure.host_setup import (
+        get_host_status,
+        install_antigravity_mcp,
+        install_antigravity_skill,
+        install_codex_mcp,
+        uninstall_host_configs,
+    )
+
+    action = getattr(args, "host_action", None)
+    if action in (None, "status"):
+        print(json.dumps(get_host_status(), indent=2, ensure_ascii=False))
+        return 0
+
+    target = str(getattr(args, "target", "all"))
+    if action == "install":
+        results: dict[str, object] = {}
+        if target in {"all", "antigravity"}:
+            results["antigravity"] = install_antigravity_mcp()
+            if not getattr(args, "no_skill", False):
+                results["antigravity_skill"] = install_antigravity_skill()
+        if target in {"all", "codex"}:
+            results["codex"] = install_codex_mcp()
+        print(json.dumps(results, indent=2, ensure_ascii=False))
+        return 0
+
+    if action == "uninstall":
+        print(json.dumps(uninstall_host_configs(target=target), indent=2, ensure_ascii=False))
+        return 0
 
     return 0
 

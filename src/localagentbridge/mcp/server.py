@@ -10,6 +10,16 @@ from localagentbridge import __version__
 from localagentbridge.domain.errors import LABError
 from localagentbridge.mcp.handlers import McpToolDispatcher
 
+_MCP_INSTRUCTIONS = (
+    "LocalAgentBridge (LAB) provides local-first tools backed by free local Ollama models "
+    "(e.g. qwen3:8b) and read-only Obsidian Vaults/workspaces. "
+    "For maximum efficiency: (1) use lab_inspect_workspace for bounded file/vault inventories; "
+    "(2) use lab_analyze_logs before reading large logs directly (runs local error clustering "
+    "and secret redaction); (3) use lab_delegate_task on Obsidian vaults for Second Brain "
+    "Graph-RAG Q&A; (4) use category_hint='LOCAL_PROPOSE_CHANGE' to stage patches for human "
+    "review via lab approve/apply."
+)
+
 
 class McpStdioServer:
     """Line-delimited JSON-RPC 2.0 STDIO server."""
@@ -35,6 +45,9 @@ class McpStdioServer:
         if req_id is None:
             return None
 
+        if method == "ping":
+            return _ok_response(req_id, {})
+
         if method == "initialize":
             return _ok_response(
                 req_id,
@@ -42,6 +55,7 @@ class McpStdioServer:
                     "protocolVersion": "2024-11-05",
                     "serverInfo": {"name": "localagentbridge", "version": __version__},
                     "capabilities": {"tools": {}},
+                    "instructions": _MCP_INSTRUCTIONS,
                 },
             )
 
@@ -61,7 +75,7 @@ class McpStdioServer:
                 return _error_response(req_id, -32000, f"{exc.code.value}: {exc.message}")
             return _ok_response(
                 req_id,
-                {"content": [{"type": "text", "text": json.dumps(result)}]},
+                {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]},
             )
 
         return _error_response(req_id, -32601, f"Method not found: {method!r}")
