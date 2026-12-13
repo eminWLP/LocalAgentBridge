@@ -27,3 +27,9 @@ class ToolRegistry:
 
     def list_mcp_tools(self) -> list[ToolSpec]:
         return [spec for spec in self._tools.values() if spec.mcp_exposed]
+
+    def list_all(self) -> list[ToolSpec]:
+        return list(self._tools.values())
+
+    def list_by_category(self, category: str) -> list[ToolSpec]:
+        return [spec for spec in self._tools.values() if spec.category == category]

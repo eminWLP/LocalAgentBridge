@@ -18,3 +18,4 @@ class ToolSpec:
     mcp_exposed: bool = False
     default_egress: str = "metadata"
     timeout_seconds: float = 15.0
+    category: str = "general"

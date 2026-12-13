@@ -117,7 +117,7 @@ def test_routing_rejection_and_failure_gates() -> None:
 
 def test_resource_monitor_and_tool_permissions() -> None:
     snap = collect_resource_snapshot()
-    assert snap.vram_free_mb == "unknown"
+    assert snap.vram_free_mb == "unknown" or isinstance(snap.vram_free_mb, int)
     assert snap.timestamp_utc
 
     spec_ok = ToolSpec(

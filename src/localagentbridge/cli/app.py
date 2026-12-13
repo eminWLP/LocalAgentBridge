@@ -106,6 +106,11 @@ def build_parser() -> argparse.ArgumentParser:
     cfg_sub = cfg_parser.add_subparsers(dest="config_action")
     cfg_sub.add_parser("validate", help="Validate config.toml and print sanitized settings.")
 
+    tools_parser = sub.add_parser("tools", help="Inspect registered tools by category.")
+    tools_sub = tools_parser.add_subparsers(dest="tools_action")
+    tools_list = tools_sub.add_parser("list", help="List registered tools grouped by category.")
+    tools_list.add_argument("--category", default=None, help="Optional tool category filter.")
+
     review_cmd = sub.add_parser("review", help="Review a staged change proposal (ADR-004).")
     review_cmd.add_argument("task_id")
 
@@ -163,6 +168,35 @@ def main(
 
     if args.command == "vault":
         return _handle_vault(args)
+
+    if args.command == "tools":
+        from localagentbridge.tools.categories import build_default_tool_registry
+
+        registry = build_default_tool_registry()
+        cat_filter = getattr(args, "category", None)
+        specs = registry.list_by_category(cat_filter) if cat_filter else registry.list_all()
+        print(
+            json.dumps(
+                {
+                    "tool_count": len(specs),
+                    "tools": [
+                        {
+                            "name": s.name,
+                            "category": s.category,
+                            "version": s.version,
+                            "risk_level": s.risk_level.value,
+                            "default_egress": s.default_egress,
+                            "mcp_exposed": s.mcp_exposed,
+                            "permissions": [p.value for p in s.required_permissions],
+                        }
+                        for s in specs
+                    ],
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return 0
 
     if args.command == "config":
         print(
