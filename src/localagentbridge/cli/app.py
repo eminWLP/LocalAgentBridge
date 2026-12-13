@@ -237,7 +237,7 @@ def _handle_models(
             )
             return 0
         except LABError as exc:
-            print(json.dumps({"error": exc.code.value, "message": exc.message}))
+            print(json.dumps({"error": exc.code.value, "message": exc.message}, ensure_ascii=False))
             return 1
         finally:
             provider.close()
@@ -260,7 +260,7 @@ def _handle_models(
             print(json.dumps({"pulled": str(args.model_id), "response": res}))
             return 0
         except LABError as exc:
-            print(json.dumps({"error": exc.code.value, "message": exc.message}))
+            print(json.dumps({"error": exc.code.value, "message": exc.message}, ensure_ascii=False))
             return 1
     return 0
 

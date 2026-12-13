@@ -8,7 +8,8 @@ version = "0.1.0"
 description = "A Windows-first, local-first bridge between coding agents and local AI tools."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-license = { text = "License not yet selected; see docs/DEVELOPMENT.md" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "LocalAgentBridge contributors" }]
 keywords = ["local-ai", "mcp", "ollama", "developer-tools"]
 classifiers = [
