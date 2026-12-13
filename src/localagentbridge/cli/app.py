@@ -101,6 +101,15 @@ def build_parser() -> argparse.ArgumentParser:
     v_search = vault_sub.add_parser("search", help="Search notes inside a registered vault.")
     v_search.add_argument("vault_id")
     v_search.add_argument("query")
+    v_search.add_argument("--tag", default=None, help="Optional tag filter.")
+    v_search.add_argument("--limit", type=int, default=10)
+    v_graph = vault_sub.add_parser("graph", help="Inspect vault Knowledge Graph (backlinks/hubs).")
+    v_graph.add_argument("vault_id")
+    v_graph.add_argument("--note", default=None, help="Optional relative path to inspect.")
+    v_ask = vault_sub.add_parser("ask", help="Ask a local model using Second Brain Graph-RAG.")
+    v_ask.add_argument("vault_id")
+    v_ask.add_argument("question")
+    v_ask.add_argument("--model", default=None)
 
     cfg_parser = sub.add_parser("config", help="Validate and inspect configuration.")
     cfg_sub = cfg_parser.add_subparsers(dest="config_action")
@@ -167,7 +176,7 @@ def main(
         return _handle_workspace(args, cfg)
 
     if args.command == "vault":
-        return _handle_vault(args)
+        return _handle_vault(args, cfg)
 
     if args.command == "tools":
         from localagentbridge.tools.categories import build_default_tool_registry
@@ -407,7 +416,7 @@ def _handle_workspace(args: argparse.Namespace, cfg: AppConfig) -> int:
     return 0
 
 
-def _handle_vault(args: argparse.Namespace) -> int:
+def _handle_vault(args: argparse.Namespace, cfg: AppConfig | None = None) -> int:
     action = args.vault_action
     repo = open_repository(args.db_path)
     try:
@@ -437,73 +446,144 @@ def _handle_vault(args: argparse.Namespace) -> int:
             print(json.dumps({"vaults": items}, indent=2))
             return 0
 
-        vault_svc = VaultService(LocalObsidianVaultReader())
+        idx_path = args.db_path or default_db_path()
+        idx = ObsidianVaultIndex(idx_path)
+        vault_svc = VaultService(LocalObsidianVaultReader(), index=idx)
         for v in repo.list_workspaces(kind="obsidian"):
             vault_svc.register_vault(v.workspace_id, v.root_path, egress_mode=v.egress_mode)
 
-        if action == "inspect":
-            inv = vault_svc.inspect_vault(str(args.vault_id))
-            print(
-                json.dumps(
-                    {
-                        "vault_id": inv.vault_id,
-                        "note_count": inv.note_count,
-                        "unique_tags": list(inv.unique_tags),
-                        "notes": [
+        try:
+            if action == "inspect":
+                inv = vault_svc.inspect_vault(str(args.vault_id))
+                print(
+                    json.dumps(
+                        {
+                            "vault_id": inv.vault_id,
+                            "note_count": inv.note_count,
+                            "unique_tags": list(inv.unique_tags),
+                            "notes": [
+                                {
+                                    "relative_path": n.relative_path,
+                                    "title": n.title,
+                                    "tags": list(n.tags),
+                                    "wikilinks": list(n.wikilinks),
+                                }
+                                for n in inv.notes
+                            ],
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+                return 0
+
+            if action == "index":
+                indexed, skipped = vault_svc.sync_index(str(args.vault_id))
+                print(
+                    json.dumps(
+                        {
+                            "indexed_vault": str(args.vault_id),
+                            "notes_indexed": indexed,
+                            "notes_skipped": skipped,
+                        }
+                    )
+                )
+                return 0
+
+            if action == "search":
+                hits = vault_svc.search_vault_rich(
+                    str(args.vault_id),
+                    str(args.query),
+                    tag=getattr(args, "tag", None),
+                    max_results=int(getattr(args, "limit", 10)),
+                )
+                print(
+                    json.dumps(
+                        {
+                            "vault_id": str(args.vault_id),
+                            "query": str(args.query),
+                            "results": [
+                                {
+                                    "relative_path": h.note.relative_path,
+                                    "title": h.note.title,
+                                    "score": h.score,
+                                    "tags": list(h.note.tags),
+                                    "backlinks": list(h.backlinks),
+                                    "matched_heading": h.matched_heading,
+                                    "snippet": h.snippet,
+                                }
+                                for h in hits
+                            ],
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+                return 0
+
+            if action == "graph":
+                graph = vault_svc.build_graph(str(args.vault_id))
+                note_filter = getattr(args, "note", None)
+                payload: dict[str, object] = {
+                    "vault_id": graph.vault_id,
+                    "note_count": graph.note_count,
+                    "edge_count": graph.edge_count,
+                    "hub_notes": [{"path": p, "backlinks": c} for p, c in graph.hub_notes],
+                    "orphan_notes": list(graph.orphan_notes),
+                    "tag_counts": graph.tag_counts,
+                }
+                if note_filter:
+                    payload["note_backlinks"] = list(graph.backlinks.get(str(note_filter), ()))
+                print(json.dumps(payload, indent=2, ensure_ascii=False))
+                return 0
+
+            if action == "ask":
+                from localagentbridge.application.task_service import TaskService
+                from localagentbridge.domain.enums import TaskCategory
+                from localagentbridge.infrastructure.monitoring.resources import (
+                    collect_resource_snapshot,
+                )
+
+                active_cfg = cfg or load_config(args.config)
+                provider = build_provider(active_cfg)
+                try:
+                    vault_rec = vault_svc.get_vault(str(args.vault_id))
+                    question = str(args.question)
+                    context_text = vault_svc.build_task_context(vault_rec.workspace_id, question)
+                    hits = vault_svc.search_vault_rich(
+                        vault_rec.workspace_id, question, max_results=3
+                    )
+                    task_svc = TaskService(repository=repo, provider=provider)
+                    task = task_svc.execute_task(
+                        workspace=vault_rec,
+                        prompt=question,
+                        provider_health=provider.health(),
+                        selected_model=getattr(args, "model", None)
+                        or active_cfg.default_model
+                        or "qwen3:8b",
+                        resources=collect_resource_snapshot(),
+                        category_hint=TaskCategory.LOCAL_READ_ONLY,
+                        context_text=context_text,
+                    )
+                    print(
+                        json.dumps(
                             {
-                                "relative_path": n.relative_path,
-                                "title": n.title,
-                                "tags": list(n.tags),
-                                "wikilinks": list(n.wikilinks),
-                            }
-                            for n in inv.notes
-                        ],
-                    },
-                    indent=2,
-                )
-            )
-            return 0
-
-        if action == "index":
-            vault_rec = vault_svc.get_vault(str(args.vault_id))
-            inv = vault_svc.inspect_vault(vault_rec.workspace_id)
-            reader = LocalObsidianVaultReader()
-            pairs = [
-                (note, reader.read_note_bounded(vault_rec, note.relative_path))
-                for note in inv.notes
-            ]
-            idx_path = args.db_path or default_db_path()
-            idx = ObsidianVaultIndex(idx_path)
-            try:
-                count = idx.index_notes(vault_rec.workspace_id, pairs)
-            finally:
-                idx.close()
-            print(json.dumps({"indexed_vault": vault_rec.workspace_id, "notes_indexed": count}))
-            return 0
-
-        if action == "search":
-            idx_path = args.db_path or default_db_path()
-            idx = ObsidianVaultIndex(idx_path)
-            try:
-                hits = idx.search(str(args.vault_id), str(args.query))
-            finally:
-                idx.close()
-            if not hits:
-                hits = vault_svc.search_vault(str(args.vault_id), str(args.query))
-            print(
-                json.dumps(
-                    {
-                        "vault_id": str(args.vault_id),
-                        "query": str(args.query),
-                        "results": [
-                            {"relative_path": h.relative_path, "title": h.title} for h in hits
-                        ],
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
-            return 0
+                                "vault_id": vault_rec.workspace_id,
+                                "task_id": task.task_id,
+                                "status": task.status.value,
+                                "sources": [h.note.relative_path for h in hits],
+                                "answer": task.result_text,
+                                "error_detail": task.error_detail,
+                            },
+                            indent=2,
+                            ensure_ascii=False,
+                        )
+                    )
+                    return 0 if task.error_detail is None else 1
+                finally:
+                    provider.close()
+        finally:
+            idx.close()
     except LABError as exc:
         print(json.dumps({"error": exc.code.value, "message": exc.message}, ensure_ascii=False))
         return 1

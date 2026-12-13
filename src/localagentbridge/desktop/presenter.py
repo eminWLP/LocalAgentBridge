@@ -138,11 +138,7 @@ class DesktopPresenter:
         context_text: str | None = None
         if kind == "obsidian" and self._vaults is not None:
             target_record = self._vaults.get_vault(target_id)
-            hits = self._vaults.search_vault(target_id, prompt, max_results=3)
-            if hits:
-                context_text = "Matching Obsidian notes: " + ", ".join(
-                    f"{h.title} ({h.relative_path})" for h in hits
-                )
+            context_text = self._vaults.build_task_context(target_id, prompt)
         elif self._ws is not None:
             target_record = self._ws.get(target_id)
 

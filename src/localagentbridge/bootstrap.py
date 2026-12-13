@@ -17,6 +17,7 @@ from localagentbridge.desktop.presenter import DesktopPresenter
 from localagentbridge.infrastructure.filesystem.safe_paths import validate_propose_target_path
 from localagentbridge.infrastructure.filesystem.workspace_reader import LocalWorkspaceReader
 from localagentbridge.infrastructure.monitoring.resources import collect_resource_snapshot
+from localagentbridge.infrastructure.obsidian.vault_index import ObsidianVaultIndex
 from localagentbridge.infrastructure.obsidian.vault_reader import LocalObsidianVaultReader
 from localagentbridge.infrastructure.persistence.sqlite import SqliteTaskRepository
 from localagentbridge.infrastructure.providers.llamacpp import LlamaCppProvider
@@ -114,7 +115,8 @@ def build_mcp_dispatcher(
             allow_hardlinks=ws.allow_hardlinks,
         )
 
-    vault_service = VaultService(LocalObsidianVaultReader())
+    vault_index = ObsidianVaultIndex(db_path or default_db_path())
+    vault_service = VaultService(LocalObsidianVaultReader(), index=vault_index)
     for vault in repo.list_workspaces(kind="obsidian"):
         vault_service.register_vault(
             vault.workspace_id,
@@ -168,7 +170,8 @@ def build_desktop_presenter(
         )
 
     vault_records = repo.list_workspaces(kind="obsidian")
-    vault_service = VaultService(LocalObsidianVaultReader())
+    vault_index = ObsidianVaultIndex(db_path or default_db_path())
+    vault_service = VaultService(LocalObsidianVaultReader(), index=vault_index)
     for vault in vault_records:
         vault_service.register_vault(
             vault.workspace_id,

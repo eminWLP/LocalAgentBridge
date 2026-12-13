@@ -23,14 +23,9 @@ def handle_delegate_task(ctx: ToolContext, args: dict[str, Any]) -> dict[str, An
     health = ctx.probe_provider_health()
     resources = ctx.resource_collector()
 
-    vault_hits = (
-        ctx.vault_service.search_vault(target_id, str(args["prompt"]), max_results=3)
+    context_text = (
+        ctx.vault_service.build_task_context(target_id, str(args["prompt"]))
         if is_vault and ctx.vault_service is not None
-        else []
-    )
-    context_text: str | None = (
-        "Matching vault notes: " + ", ".join(f"{h.title} ({h.relative_path})" for h in vault_hits)
-        if vault_hits
         else None
     )
 
