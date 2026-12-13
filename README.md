@@ -2,7 +2,7 @@
 
 LocalAgentBridge is a local-first task and tool bridge for Windows. It lets coding agents such as Google Antigravity or OpenAI Codex delegate bounded, well-defined work to locally hosted language models through Ollama. It offers read-only project inspection, explainable routing, and an approval-based change flow.
 
-**Status: documentation only.** This repository holds design documents and no implementation yet. Nothing in this README describes working functionality. The sprint plan is in `docs/ROADMAP.md`. The verified scope is in `docs/PRD.md`.
+**Status: Tested (Sprint 0–8 core + Obsidian Vault adapter under mocked/local Windows tests).** Real Ollama / `llama-server` / SearXNG / PySide6 runtime integrations require local external services or optional `[desktop]` extras. The sprint plan is in `docs/ROADMAP.md`. The verified scope is in `docs/PRD.md`.
 
 ## What LAB is
 - A bounded helper, not an autonomous agent platform.
@@ -37,4 +37,4 @@ LocalAgentBridge is a local-first task and tool bridge for Windows. It lets codi
 Not yet decided. The MIT licence is proposed. The `LICENSE` file in this revision is a candidate pending owner approval. Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
 
 ## Status labels
-Each capability is labelled **Planned**, **Implemented**, **Tested** or **Verified**. Release notes list only Tested or Verified capabilities, and only after the checks have run. The current status of every capability is **Planned**.
+Each capability is labelled **Planned**, **Implemented**, **Tested** or **Verified**. Release notes list only Tested or Verified capabilities, and only after the checks have run. Core modular monolith capabilities (CLI, provider adapters, ADR-007 path safety, ADR-001 8-gate routing, ADR-002 MCP STDIO, ADR-005 egress policy, SSRF/skills, ADR-004 approval/apply, SQLite FTS5, thin desktop presenter, and ADR-011 read-only Obsidian Vault adapter) are **Tested** via deterministic CI/unit/security suites; live external host/Ollama/PySide6 runs remain **Implemented** pending live environment verification.
