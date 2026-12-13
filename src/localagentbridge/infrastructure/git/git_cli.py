@@ -83,7 +83,38 @@ def _current_owner_matches(repo_root: Path) -> bool:
                 if not advapi32.GetTokenInformation(token, 1, buf, needed, ctypes.byref(needed)):
                     return False
                 user_sid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p)).contents
-                return bool(advapi32.EqualSid(owner_sid, user_sid))
+                if advapi32.EqualSid(owner_sid, user_sid):
+                    return True
+
+                # Elevated Windows admins (e.g. CI runners) create files owned by
+                # a group in TokenGroups carrying SE_GROUP_OWNER (0x00000008).
+                class _SidAndAttributes(ctypes.Structure):
+                    _fields_ = [
+                        ("Sid", ctypes.c_void_p),
+                        ("Attributes", wintypes.DWORD),
+                    ]
+
+                groups_needed = wintypes.DWORD(0)
+                advapi32.GetTokenInformation(token, 2, None, 0, ctypes.byref(groups_needed))
+                if groups_needed.value == 0:
+                    return False
+                gbuf = ctypes.create_string_buffer(groups_needed.value)
+                if not advapi32.GetTokenInformation(
+                    token, 2, gbuf, groups_needed, ctypes.byref(groups_needed)
+                ):
+                    return False
+                group_count = ctypes.cast(gbuf, ctypes.POINTER(wintypes.DWORD)).contents.value
+                # TOKEN_GROUPS aligns the SID_AND_ATTRIBUTES array to pointer size on x64
+                arr_offset = ctypes.sizeof(ctypes.c_void_p)
+                arr_type = _SidAndAttributes * group_count
+                groups = arr_type.from_buffer(gbuf, arr_offset)
+                se_group_owner = 0x00000008
+                for entry in groups:
+                    if (entry.Attributes & se_group_owner) and advapi32.EqualSid(
+                        owner_sid, entry.Sid
+                    ):
+                        return True
+                return False
             finally:
                 kernel32.CloseHandle(token)
         finally:
