@@ -28,3 +28,11 @@ class ProviderError(LABError):
         super().__init__(code, message)
         self.provider = provider
         self.retryable = retryable
+
+
+class PathSafetyError(LABError):
+    """Raised when a path violates ADR-007 or SECURITY §3."""
+
+
+class PolicyViolationError(LABError):
+    """Raised when an operation violates permission or egress policy."""
